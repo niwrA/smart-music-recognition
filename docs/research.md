@@ -4,10 +4,12 @@
 
 1. Render an authorized page or accept a raster image.
 2. Locate approximately equally spaced long horizontal lines in groups of five; derive staff coordinates and spacing.
-3. Propose long vertical barline candidates. Coalesce nearby double-bar constituents but preserve raw positions.
-4. Search the half-space pitch lattice for filled-head shape matches. Retain the match score and source coordinates.
+3. Recover the dominant horizontal extent of the five lines, excluding disconnected braces and glyphs; compare adjacent staff-start connectors to propose systems. Retain position and coverage of the candidate connector. If connector evidence is intermediate or the systems have different sizes, mark the page ambiguous.
+4. Group successive pages with the same unambiguous system cardinality into tentative document sections; never infer instrument identity or score completeness merely from cardinality.
+5. Propose long vertical barline candidates. Coalesce nearby double-bar constituents but preserve raw positions.
+6. Search the half-space pitch lattice for filled-head shape matches. Retain the match score and source coordinates.
 
-Current limitations: long-line projection assumes a largely aligned staff with substantial page-width coverage. It misses rotated, short or irregular staves. Crop boundaries may truncate cross-staff symbols or annotations. The prototype is sensitive to resolution and font. Barlines may be confused with stems, and noteheads with other glyphs. It does not interpret actual pitch or duration. These limitations are not claims of accuracy.
+Current limitations: long-line projection assumes a largely aligned staff with substantial page-width coverage. It misses rotated, short or irregular staves. Crop boundaries may truncate cross-staff symbols or annotations. The prototype is sensitive to resolution and font. Barlines may be confused with stems, and noteheads with other glyphs. The left-connector grouping assumes conventional connected system starts; disconnected orchestral systems, cue staves, through-cutting marks, inconsistent staff counts, title changes without geometry changes and unusual engraving may be ambiguous or misgrouped. Cardinality cannot distinguish consecutive instruments with identical staff counts. No instrument labels or measure continuity are inferred yet. It does not interpret actual pitch or duration. These limitations are not claims of accuracy.
 
 ## Proposed predictive decoder
 
