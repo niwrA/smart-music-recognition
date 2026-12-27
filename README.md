@@ -1,0 +1,43 @@
+# Smart Music Recognition
+
+An open research project for reliable optical music recognition (OMR) from printed music, aiming for accurate unattended conversion into MusicXML.
+
+The approach is **prediction-driven and evidence-based**: musical knowledge guides where to look and which interpretations to test. Visual evidence remains authoritative; musical plausibility alone must never silently rewrite an unusual score.
+
+## Current status (experimental)
+
+The initial implementation finds five-line staff regions in rendered pages, proposes barlines and filled notehead locations, and reports original image coordinates and template-match scores. It does NOT yet determine musical durations, clefs, accidentals, voices, rests or export MusicXML. It is not a replacement for existing OMR applications yet.
+
+## Run locally
+
+Requires Python 3.10+ and, for PDF input, Poppler's `pdftoppm` on your PATH.
+
+```sh
+python -m venv .venv
+# Activate the virtual environment appropriate for your OS.
+pip install -e .
+smr path/to/authorized-score.pdf output --dpi 240
+smr path/to/authorized-page.png output --skip-staff-spaces 6
+python -m unittest discover -s tests -v
+```
+
+The output contains a JSON manifest and staff images cropped from the input. The optional prefix exclusion is a **geometric search hint**, not a clef/time-signature detector. Do not use it unless it fits the input layout.
+
+## Research goals
+
+- Recover digital PDF evidence without unnecessarily rasterizing it where extraction is authorized.
+- Predict possible next events from an explicit state: clef, meter, rhythmic position, voices and preceding evidence.
+- Search for the shapes and relationships predicted by each hypothesis, retain alternatives, and reconsider earlier decisions.
+- Align evidence across parts and systems, distinguish notation constraints from genre priors, and keep source provenance.
+- Evaluate against independent, verified reference transcriptions and established converters, with held-out data and per-symbol metrics.
+- Provide interchangeable recognition and musical-knowledge components for other applications; support local CPU inference first.
+
+See [architecture and evaluation notes](docs/research.md). Development planning is managed separately in Capability Studio; there is no portable workspace or task-board folder in this repository.
+
+## Data policy and contribution
+
+Only original synthetic fixtures and material explicitly authorized for public redistribution may be committed. Keep private evaluation inputs, purchased scores, derived crops and reference transcriptions outside Git. Rights to train a model and rights to redistribute its training samples are separate considerations.
+
+Dependencies and model weights must have reviewed, compatible licenses before public distribution. Contributions should include independently verifiable test cases and report actual versus expected outcomes, including known failures.
+
+Licensed under Apache-2.0.
