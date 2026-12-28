@@ -9,6 +9,7 @@ import tempfile
 from PIL import Image
 from .vision import detect_staffs, barline_candidates, filled_head_candidates
 from .layout import analyze_page, section_candidates, page_layout_record
+from .opening import locate_opening, opening_record
 
 def analyze_document(paths, output: Path, *, skip_staff_spaces: float = 0.0):
     output.mkdir(parents=True,exist_ok=True)
@@ -23,6 +24,7 @@ def analyze_document(paths, output: Path, *, skip_staff_spaces: float = 0.0):
                 image.crop(staff.crop).save(output/crop)
                 records.append({"page":number, "image":crop, "staff":asdict(staff),
                                 "barlines":barline_candidates(image,staff),
+                                "opening":opening_record(locate_opening(image,staff)),
                                 "filled_heads":[asdict(c) for c in filled_head_candidates(
                                     image,staff,skip_staff_spaces)]})
     return {"staffs":records,"page_layouts":[page_layout_record(p) for p in layouts],
@@ -49,7 +51,7 @@ def main():
         else:
             pages=[args.source]
         document=analyze_document(pages,args.output,skip_staff_spaces=args.skip_staff_spaces)
-    result={"schema_version":2,"source_sha256":hashlib.sha256(args.source.read_bytes()).hexdigest(),
+    result={"schema_version":3,"source_sha256":hashlib.sha256(args.source.read_bytes()).hexdigest(),
             "coordinate_system":"input raster page, pixels, top left",
             "pdf_dpi":args.dpi if args.source.suffix.lower()==".pdf" else None,
             "skip_staff_spaces":args.skip_staff_spaces,**document,

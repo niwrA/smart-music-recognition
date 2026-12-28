@@ -6,7 +6,7 @@ The approach is **prediction-driven and evidence-based**: musical knowledge guid
 
 ## Current status (experimental)
 
-The initial implementation finds five-line staff regions in rendered pages, groups visibly connected staves into systems, proposes contiguous document sections by system size, proposes barlines and filled notehead locations, and reports original image coordinates and template-match scores. It does NOT yet determine musical durations, clefs, accidentals, voices, rests or export MusicXML. It is not a replacement for existing OMR applications yet.
+The initial implementation finds five-line staff regions in rendered pages, groups visibly connected staves into systems, proposes contiguous document sections by system size, proposes barlines and filled notehead locations, and reports original image coordinates and template-match scores. A local opening reader now searches the predicted clef region at the staff start, proposes G/F clefs and stacked 4/4, then searches for stem-supported filled heads after the observed header. It retains unresolved prefix ink and later head hypotheses. It does NOT yet determine musical durations, pitches, key signatures, other meters/clefs, accidentals, voices, rests or export MusicXML. It is not a replacement for existing OMR applications yet.
 
 ## Run locally
 
@@ -21,7 +21,7 @@ smr path/to/authorized-page.png output --skip-staff-spaces 6
 python -m unittest discover -s tests -v
 ```
 
-The output contains a JSON manifest (schema version 2) and staff images cropped from the input. Page layouts retain visual connector evidence, staff spans and tentative system membership; document section candidates group adjacent pages with matching system sizes. These are geometric candidates, not verified instrument identities or complete score boundaries. Uncertain connections and mixed system sizes are reported explicitly. The optional prefix exclusion is a **geometric search hint**, not a clef/time-signature detector. Do not use it unless it fits the input layout.
+The output contains a JSON manifest (schema version 3) and staff images cropped from the input. Page layouts retain visual connector evidence, staff spans and tentative system membership; document section candidates group adjacent pages with matching system sizes. These are geometric candidates, not verified instrument identities or complete score boundaries. Uncertain connections and mixed system sizes are reported explicitly. Each staff record includes an automatic `opening` result, independent of the legacy raw-head search hint `--skip-staff-spaces`. The opening reader searches locally using observed staff spacing and clef/meter bounds, without a manually supplied header offset. All labels remain hypotheses, not a verified interpretation. A first filled head is not necessarily the first musical event; ambiguous/missing clefs stop the opening search, and unresolved preceding ink is reported rather than silently skipped.
 
 ## Research goals
 
