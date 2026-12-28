@@ -1,9 +1,10 @@
 """Original geometric ink fixtures, never copied from a published score."""
 import math
 import unittest
+from unittest.mock import patch
 from PIL import Image, ImageDraw
 from smart_music_recognition.vision import detect_staffs
-from smart_music_recognition.opening import locate_opening
+from smart_music_recognition.opening import locate_opening, SymbolEvidence
 
 
 def fixture(spacing=16, left=45, clef="bass", meter=False, note=True, extra=False,
@@ -102,6 +103,20 @@ class OpeningTest(unittest.TestCase):
         self.assertIsNone(o.event_search_from_x)
         self.assertEqual(o.head_hypotheses,())
         self.assertIsNone(o.first_filled_head)
+        self.assertEqual(o.event_status,"unresolved-clef")
+
+    def test_competing_clef_hypotheses_do_not_force_interpretation(self):
+        im,_=fixture()
+        st=detect_staffs(im)[0]
+        # Inject conflicting recognizer outputs to verify the decision policy
+        # independently of the shape classifier.
+        alternatives=(SymbolEvidence("treble-clef",(55,20,90,120),{}),
+                      SymbolEvidence("bass-clef",(55,45,90,90),{}))
+        with patch("smart_music_recognition.opening._clefs",return_value=alternatives):
+            o=locate_opening(im,st)
+        self.assertEqual(o.clef_alternatives,alternatives)
+        self.assertIsNone(o.clef)
+        self.assertIsNone(o.event_search_from_x)
         self.assertEqual(o.event_status,"unresolved-clef")
 
     def test_missing_note_does_not_force_note(self):

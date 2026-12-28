@@ -33,7 +33,7 @@ inherited and unknown clef/key/meter.
 ### Development evaluation
 
 The synthetic fixtures test two clef geometries, multiple staff scales and
-offsets, stacked 4/4, nearby markings, unknown signs, and missing clefs/heads.
+offsets, stacked 4/4, nearby markings, unknown signs, and missing clefs/heads. A separate conflicting-hypothesis decision-policy test verifies that competing clefs stop the downstream search.
 A private, authorized printed-score development input (20 pages, 201 staff
 openings across individual-part and ensemble layouts) yielded **201/201** clef
 candidate labels matching expected staff layout (102 G, 99 F) and **12/12**
