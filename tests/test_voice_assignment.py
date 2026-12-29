@@ -6,7 +6,7 @@ from smart_music_recognition.vision import detect_staffs
 from smart_music_recognition.voice_assignment import *
 from smart_music_recognition.voice_model import Head,EventHypothesis,EventObservation
 
-def fixture(s=16,offset=0,unknown=False,only_upper=False,reverse=False,variant=0,header=False,patterns=None):
+def fixture(s=16,offset=0,unknown=False,only_upper=False,reverse=False,variant=0,header=False,patterns=None,shared_at=None):
     shift=8 if header else 0
     im=Image.new("L",((26+shift)*s,16*s),255);d=ImageDraw.Draw(im);top=6*s
     if header:
@@ -50,7 +50,7 @@ def fixture(s=16,offset=0,unknown=False,only_upper=False,reverse=False,variant=0
         for j,(onset,duration,is_rest) in enumerate(pattern):
             x=(5+shift+2.5*onset)*s+(offset if voice else 0)
             if is_rest:draw_rest(x,duration,voice,onset)
-            else:note(x,(1 if voice==0 else 6)+((j+variant)%3),duration==4,-1 if voice==0 else 1,onset,voice)
+            else:note(x,4 if onset==shared_at else (1 if voice==0 else 6)+((j+variant)%3),duration==4,-1 if voice==0 else 1,onset,voice)
     if header:d.line(((24+shift)*s,top,(24+shift)*s,top+4*s),fill=0,width=max(1,round(.1*s)))
     if unknown:d.rectangle((12*s,top-3*s,12*s+4,top-3*s+4),fill=0)
     return im,truth

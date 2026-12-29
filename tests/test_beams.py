@@ -49,6 +49,10 @@ class BeamTests(unittest.TestCase):
                         self.assertIsNotNone(group)
                         self.assertEqual(group.count,count)
                         self.assertEqual(len(group.observations),3)
+    def test_three_beams_abstain(self):
+        for scale in (12,16,24):
+            im=fixture(scale,count=3);st=detect_staffs(im)[0]
+            self.assertIsNone(beam_group(im,st,st.left,st.right+1))
     def test_disconnected_stroke_is_not_beam(self):
         im=fixture(connected=False);st=detect_staffs(im)[0]
         self.assertIsNone(beam_group(im,st,st.left,st.right+1))

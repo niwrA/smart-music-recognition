@@ -69,6 +69,15 @@ def beam_group_from_stems(image,staff,stems):
         def band(offset):
             h=hits(offset)[interior]
             return float(h.mean()) if len(h) else 0.
+        def gap_hits(offset):
+            # Test the actual central white stripe, not another broad
+            # beam-sized sampling window. At low resolution a broad gap
+            # probe can count one edge pixel from each distinct beam.
+            out=[]
+            for x,y in zip(xs,ys-direction*offset*s):
+                lo=max(0,round(y-.08*s));hi=min(len(valid),round(y+.08*s)+1)
+                out.append(bool((ink[lo:hi,x]&valid[lo:hi]).any()))
+            return np.array(out,bool)
         primary=max(((band(o),o) for o in (.08,.16,.24)),key=lambda v:(v[0],-abs(v[1]-.16)))
         if primary[0]<.86:return None
         secondary=max(((band(o),o) for o in (.52,.64,.76,.88)),key=lambda v:(v[0],-abs(v[1]-.76)))
@@ -77,7 +86,7 @@ def beam_group_from_stems(image,staff,stems):
         segments=[(primary[1],0,len(xs))]
         quality=primary[0]
         if secondary[0]>=.86:
-            gap=band((primary[1]+secondary[1])/2)
+            gap=float(gap_hits((primary[1]+secondary[1])/2)[interior].mean())
             if gap>.35:return None
             counts[i]=counts[i+1]=2
             segments.append((secondary[1],0,len(xs)))
@@ -98,7 +107,7 @@ def beam_group_from_stems(image,staff,stems):
                     left=l<=.45*s;right=len(xs)-r<=.45*s
                     if left==right or not .42*s<=len(run)<=1.65*s:
                         bad=True;break
-                    g=hits((primary[1]+off)/2)[l:r]
+                    g=gap_hits((primary[1]+off)/2)[l:r]
                     if g.mean()>.35:bad=True;break
                     selected.append(("left" if left else "right",0 if left else l,r if left else len(xs)))
                 if not bad and selected and len({v[0] for v in selected})==len(selected):

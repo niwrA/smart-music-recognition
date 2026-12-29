@@ -10,7 +10,7 @@ from smart_music_recognition.voice_model import decode_voices
 from test_voice_model import col,note
 from test_voice_assignment import events
 
-def fixture(s=16,offset=0,mode="eighth",reverse=False,broken=False):
+def fixture(s=16,offset=0,mode="eighth",reverse=False,broken=False,chord_mode=None):
     """One or two beamed voices, with independent note and duration oracle."""
     im=Image.new("L",(46*s,17*s),255);d=ImageDraw.Draw(im);top=6*s
     for i in range(5):d.line((2*s,top+i*s,44*s,top+i*s),fill=0,width=max(1,round(.065*s)))
@@ -18,6 +18,11 @@ def fixture(s=16,offset=0,mode="eighth",reverse=False,broken=False):
     def draw_note(voice,onset,dur,step,group=None):
         direction=-1 if voice==0 else 1
         x=round((5+4*float(onset))*s)+(offset if voice else 0)
+        chord=(group is not None and chord_mode is not None and
+               (chord_mode=="both" or voice==(1 if reverse else 0)) and
+               (chord_mode=="all" or int(onset*2)%4==0))
+        if chord:step=1 if voice==0 else 7
+        steps=(step,step-direction*2) if chord else (step,)
         y=top+step*s/2;t=-.3
         def oval(rx,ry,fill):
             pts=[]
@@ -25,14 +30,16 @@ def fixture(s=16,offset=0,mode="eighth",reverse=False,broken=False):
                 a=j*2*math.pi/80;u=rx*math.cos(a);v=ry*math.sin(a)
                 pts.append((round(x+s*(u*math.cos(t)-v*math.sin(t))),round(y+s*(u*math.sin(t)+v*math.cos(t)))))
             d.polygon(pts,fill=fill)
-        oval(.69,.44,0)
+        for k in steps:
+            y=top+k*s/2;oval(.69,.44,0)
+        y=top+step*s/2
         if dur==4:
             oval(.38,.25,255)
             if step%2==0:d.line((round(x-.7*s),round(y),round(x+.7*s),round(y)),fill=0,width=1)
         sx=round(x-direction*.53*s);tip=round(y+direction*3.1*s)
-        d.line((sx,round(y),sx,tip),fill=0,width=max(1,round(.1*s)))
+        d.line((sx,round(top+steps[-1]*s/2),sx,tip),fill=0,width=max(1,round(.1*s)))
         if group is not None:stems.setdefault((voice,group),[]).append((sx,tip,dur))
-        truth.append((voice,Fraction(onset),Fraction(dur),step))
+        truth.append((voice,Fraction(onset),Fraction(dur),tuple(sorted(steps)) if chord_mode else step))
     fast=1 if reverse else 0;slow=1-fast
     def step(v,j):return (1 if v==0 else 6)+(j%2)
     if mode=="mixed":

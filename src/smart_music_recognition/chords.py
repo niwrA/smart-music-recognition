@@ -7,7 +7,7 @@ Version 1 handles isolated, unflagged same-side heads (thirds or wider).
 from dataclasses import dataclass,replace
 from fractions import Fraction
 from .vision import Candidate,_ink,filled_head_candidates
-from .measure_evidence import stem_evidence
+from .measure_evidence import FlagEvidence,stem_evidence
 
 @dataclass(frozen=True)
 class ChordCandidate:
@@ -70,3 +70,80 @@ def chord_candidates(image,staff,start,end):
                 candidates.append(ChordCandidate(g,sx,tip,direction,Fraction(2),coverage,boxes+(stem_box,)))
         if len(candidates)==1:out.append(candidates[0])
     return tuple(out)
+
+
+@dataclass(frozen=True)
+class SharedStemChord:
+    """Physical stem/head relationship, deliberately without duration."""
+    heads: tuple[Candidate,...]
+    stem: FlagEvidence
+    stem_coverage: float
+    support_boxes: tuple[tuple[int,int,int,int],...]
+
+    @property
+    def x(self):return round(sum(h.x for h in self.heads)/len(self.heads))
+
+    def as_chord(self,duration):
+        return ChordCandidate(self.heads,self.stem.stem_x,self.stem.stem_tip,
+                              self.stem.direction,Fraction(duration),self.stem_coverage,self.support_boxes)
+
+
+def shared_stem_chords(image,staff,start,end,*,heads=None):
+    """Propose disjoint conventional same-side stacks from a physical stem.
+
+    Unlike the isolated-quarter detector, a stack need not own every
+    head in an x-column, and a flag/beam does not determine its duration.
+    Overlapping ownership is returned separately rather than resolved by
+    picking the higher-scoring stack. Seconds and shared heads abstain.
+    """
+    if not staff.left<=start<end<=staff.right+1:raise ValueError("invalid chord region")
+    s=staff.spacing;ink=_ink(image)
+    hs=tuple(heads) if heads is not None else tuple(filled_head_candidates(
+        image,replace(staff,left=start,right=end-1),min_match=.80))
+    stems={h:stem_evidence(ink,staff,h,start,end) for h in hs}
+    candidates=[]
+    for h in hs:
+        for stem in stems[h]:
+            direction=stem.direction;sx=stem.stem_x;tip=stem.stem_tip
+            stack=[h]
+            for other in hs:
+                if other==h or abs(other.x-h.x)>.55*s:continue
+                if (other.y-h.y)*direction>=0:continue
+                if abs(sx-(other.x-direction*.52*s))>.28*s:continue
+                a,b=sorted((tip,other.y));b+=1
+                if a<staff.crop[1] or b>staff.crop[3] or ink[a:b,sx].mean()<.98:continue
+                stack.append(other)
+            stack=tuple(sorted(stack,key=lambda q:q.y))
+            if not 2<=len(stack)<=5:continue
+            if any(b.staff_step_from_top-a.staff_step_from_top<2 for a,b in zip(stack,stack[1:])):continue
+            # A nearer head on the same stroke means this is a subset,
+            # not an independently discovered stem anchor.
+            if any(other not in stack and abs(other.x-h.x)<=.55*s and
+                   (other.y-h.y)*direction>0 and abs(sx-(other.x-direction*.52*s))<=.28*s and
+                   min(tip,h.y)<other.y<max(tip,h.y) and ink[other.y,sx] for other in hs):continue
+            far=stack[-1] if direction<0 else stack[0]
+            a,b=sorted((tip,far.y));b+=1
+            if a<staff.crop[1] or b>staff.crop[3]:continue
+            coverage=float(ink[a:b,sx].mean())
+            if coverage<.98:continue
+            boxes=tuple((round(q.x-.8*s),round(q.y-.6*s),round(q.x+.8*s)+1,round(q.y+.6*s)+1) for q in stack)
+            sb=(round(sx-.15*s),a,round(sx+.15*s)+1,b)
+            candidates.append(SharedStemChord(stack,stem,coverage,boxes+(sb,)))
+    # A far head may appear to have the neighbouring voice's stem when
+    # closely spaced head outlines nearly touch. Accept that apparent
+    # opposite stroke only when it is accounted for by a disjoint,
+    # independently validated stack. Otherwise ownership is uncertain.
+    invalid=set()
+    for i,c in enumerate(candidates):
+        far=c.heads[-1] if c.stem.direction<0 else c.heads[0]
+        for d in stems[far]:
+            if d.direction==c.stem.direction:continue
+            if not any(j!=i and not set(c.heads)&set(other.heads) and
+                       other.stem.direction==d.direction and abs(other.stem.stem_x-d.stem_x)<=.2*s
+                       for j,other in enumerate(candidates)):
+                invalid.add(i)
+    for i,a in enumerate(candidates):
+        for j,b in enumerate(candidates[i+1:],i+1):
+            if set(a.heads)&set(b.heads):invalid.update((i,j))
+    return (tuple(q for i,q in enumerate(candidates) if i not in invalid),
+            tuple(q for i,q in enumerate(candidates) if i in invalid))

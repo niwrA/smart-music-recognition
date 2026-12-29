@@ -605,3 +605,62 @@ non-enclosed ring proposals were explained by verified beam ink; their
 original evidence remains available. Negative controls reject broken
 links, voice switching within a beam group and time gaps between members.
 No real-score or commercial converter accuracy is established.
+
+
+## Beamed chord nodes and isolated shared heads
+
+The earlier isolated-quarter chord detector remains available. The parallel
+reader now uses a duration-neutral shared-stem relationship: same-side
+filled heads separated by thirds or wider must independently match the
+continuous stroke from an anchored stem tip to the farthest head.
+The chord need not own every note at its x-position. Competing overlapping
+ownership is retained as unresolved; an apparent opposite stem on an
+inner head can be explained by another disjoint, independently supported
+stack, rather than automatically discarding both chords.
+
+One chord stem is one graph node, regardless of head count. The directed
+beam validator assigns duration only after the actual primary/secondary
+links are supported. Each emitted chord event retains its complete
+head set, one duration and beam identity; its source observation ID
+includes the anchor position and direction so independent same-onset
+chords never collide. Unsupported flagged chords and failed beam chains
+remain unresolved. The standalone monophonic chord adapter is unchanged.
+
+A narrow shared-head case is also supported: an isolated head in a column
+with two opposite, independently continuous unflagged stems on distinct
+sides of that same head. A separate event is proposed for each stem,
+while the physical head support is owned once. Exact onset grouping
+requires two distinct voices. Competing nearby heads, flagged/beamed
+shared heads, displaced seconds and overlapping ownership remain
+unsupported; no general multi-voice identity or chord-second recognition
+is claimed. Filled-head shared unisons are tested, while hollow-head
+shared unisons remain candidate-only and not benchmarked.
+
+Reproduce the original generated visual matrix:
+
+```sh
+PYTHONPATH=src:tests python tests/evaluate_beamed_chords.py
+```
+
+Head memberships count each semantic voice/chord membership, not unique
+printed glyphs. A complete event comparison checks voice, exact onset,
+duration and the entire head set; a chord with the wrong head set counts
+as incorrect. The original fixtures vary staff scale, x-offset, stem
+direction, mixed beams, simultaneous chords and shared-head onset. These
+are development exercises, not real-score accuracy or commercial parity.
+
+The initial matrix identified six mixed chord-beam cases at a staff spacing
+of 12 pixels where the broad beam-band probe touched both edges of an
+actual white inter-beam gap. The separator test now samples a narrower
+central white stripe between two independently supported beam bands; it
+does not remove the separation requirement. Regression cases cover
+both directions at that resolution and reject three-beam groups.
+
+Final matrix: 84 generated measures, 1,032/1,032 exact events including
+1,680/1,680 head memberships in exact event matches, zero extra events,
+and 84 complete candidates. The 12 shared-head measures include all four
+quarter-note onsets at three scales. The other 72 cases include beamed
+chord stacks against half/quarter notes, mixed primary/secondary chord
+beams and independent simultaneous chord stacks. All initial six
+low-resolution abstentions were recovered by the more targeted gap probe.
+No real-score or commercial converter accuracy is established.
