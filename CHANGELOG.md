@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Experimental bounded predictive monophonic decoding and simple visual measure evidence.
+- Score-local independent filled-head consensus and adaptive searches; versioned musical symbol dictionary and scoped recognition profiles.
+- Generic hollow notehead hypotheses, filled-to-hollow family geometry transfer, and reviewed hollow exemplar refinement. Synthetic tests at multiple staff sizes. These remain library experiments, not complete transcription.
 - Automatic staff-opening search (manifest schema version 3): clef hypotheses, stacked 4/4 hypothesis, local filled-head hypotheses and unresolved prefix ink. Seven synthetic tests for header recognition, scaling, indentation and failure cases.
 - Geometric system grouping and document section candidates with boundary evidence and explicit ambiguity; manifest schema version 2. Seven new synthetic layout tests.
 - Initial research prototype: five-line staff detection, staff crops, barline and filled-head candidates with source coordinates, raster/PDF CLI, and synthetic geometric tests.

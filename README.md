@@ -8,6 +8,17 @@ The approach is **prediction-driven and evidence-based**: musical knowledge guid
 
 The initial implementation finds five-line staff regions in rendered pages, groups visibly connected staves into systems, proposes contiguous document sections by system size, proposes barlines and filled notehead locations, and reports original image coordinates and template-match scores. A local opening reader now searches the predicted clef region at the staff start, proposes G/F clefs and stacked 4/4, then searches for stem-supported filled heads after the observed header. It retains unresolved prefix ink and later head hypotheses. It does NOT yet determine musical durations, pitches, key signatures, other meters/clefs, accidentals, voices, rests or export MusicXML. It is not a replacement for existing OMR applications yet.
 
+### Experimental library components
+
+The library now also contains independently testable research modules:
+
+- Bounded monophonic measure decoding with separate visual and musical scores, and filled-head/stem/flag evidence.
+- Score-local filled-head adaptation using independent prefix consensus and frozen training boundaries.
+- A versioned 42-symbol dictionary and document-scoped recognition profiles, including unresolved competing identities.
+- Generic hollow-head hypotheses and geometric transfer from filled to hollow/whole notehead families. A reviewed hollow exemplar can refine a provisional outline model for subsequent searches.
+
+These modules are experimental Python APIs, not yet integrated into the CLI's transcription path. They do not establish pitch, duration or complete score accuracy. See [recognition experiments](docs/recognition-experiments.md) for reproduction and limits.
+
 ## Run locally
 
 Requires Python 3.10+ and, for PDF input, Poppler's `pdftoppm` on your PATH.
