@@ -23,6 +23,7 @@ The library now also contains independently testable research modules:
 - Relational arc and conventional triplet candidates, multiple event markings and independent note centres inside wide ink regions. Ordered sharp/flat header hypotheses and clef-relative pitch mapping with explicit key/accidental scope. An event-level comparator accepts authorized, explicitly aligned MusicXML references.
 
 - Recovery of independently supported stemmed hollow heads in wide ink regions, including next to a beam group; unexplained expression ink remains visible.
+- Automatic explicit-4/4 staff candidate reading with geometric barline boundaries and connected grand-staff boundary corroboration. Independent monophonic staff candidates only; unsupported polyphony remains unresolved.
 - Three parametric sharp families (compact and two engraved variants), with an optional frozen, reviewed fit profile that searches finer shapes only when generic visual evidence is weak or competing.
 
 These modules are experimental Python APIs, not yet integrated into the CLI's transcription path. They do not establish pitch, duration or complete score accuracy. See [recognition experiments](docs/recognition-experiments.md) for reproduction and limits.

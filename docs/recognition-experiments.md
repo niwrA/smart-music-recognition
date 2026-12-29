@@ -49,7 +49,7 @@ PYTHONPATH=src python tests/evaluate_auto_seed.py
 PYTHONPATH=src python tests/evaluate_mixed_shapes.py
 ```
 
-All 121 tests passed on the development machine before publication of this
+128 regression tests and one additional independent-rhythm test passed on the development machine before publication of this
 experiment, including the original project tests. Tests cover multiple
 geometric staff sizes, conflicting hypotheses, abstention, evidence scope,
 independent training and test regions, and reviewed exemplar calibration.
@@ -315,3 +315,53 @@ Original fixtures cover unknown wide expression ink, a beam adjacent to
 an independent hollow event, an unknown stroke with no missing event, and
 a thinner ring with separately verified stem support. Rhythmic capacity
 does not invent a missing event, and residual ink is still reported.
+
+
+## Automatic explicit-header staff candidates and grand-staff pairing
+
+`staff_reader.py` combines unique treble/bass and ordered key candidates
+with explicit stacked 4/4 and full-height barline geometry. It searches
+the intervals between candidate boundaries, retaining unexplained strokes
+and trailing unbounded regions. A tall vertical stroke with substantial
+continuation outside the staff is ambiguous rather than an automatic split.
+Meter continuation, pickups, repeats, mid-staff key/meter/clef changes,
+other meters and complete logical score identity are not implemented here.
+
+For two connected staves, independently detected matching boundary
+coordinates and visible continuous ink across their gap corroborate extended
+barlines. Missing, mismatched and unconnected boundaries remain unresolved.
+The two rhythmic decodings are independent: equal x positions do not prove
+equal onsets. Chords, cross-staff beams, same-staff concurrent voices and
+pedal notation require a different semantic layer. A paired candidate is not
+a claim that the instrument is piano or that all voices have been recognized.
+
+Run the original reproducible benchmark:
+
+```sh
+PYTHONPATH=src:tests python tests/evaluate_staff_reader.py
+```
+
+On the development machine, the deterministic benchmark generated eight
+single staves (176 events, 48 intervals) and four two-staff systems
+(176 events, 48 staff intervals). All 352 pitch-duration events and all
+96 boundary positions matched the generator's truth; no insertions or
+deletions; four paired candidates. The fixture families are deliberately
+limited to supported visual notation (explicit 4/4 in every header, blank
+key, quarter and half notes and one voice per staff). They use separate
+seeds but share geometry with development fixtures. These numbers measure
+integration, not real-score accuracy. Negative tests separately check
+missing meter, mismatched or disconnected boundaries, chords and overlapping
+voices; an independent rhythm case tests different event counts per staff.
+
+### Piano research direction
+
+Retain visual heads, shared stems, beam links and staff-relative coordinates
+as an evidence graph before assigning musical identity. A musical state
+should support a set of concurrent voices, each with its own exact rhythmic
+cursor, and chord events sharing a cursor position. Assign pitches from the
+appropriate clef/staff while keeping cross-staff alternatives. The relation
+between a staff's graphic placement and logical voice is not one-to-one.
+Use synchronized barline boundaries and voice capacity as constraints,
+not a reason to synthesize missing notes. Evaluate onset, spelled pitch,
+duration, chord membership and voice assignment separately; permit voice
+label permutations when comparing equivalent voice identities.
