@@ -49,7 +49,7 @@ PYTHONPATH=src python tests/evaluate_auto_seed.py
 PYTHONPATH=src python tests/evaluate_mixed_shapes.py
 ```
 
-All 77 tests passed on the development machine before publication of this
+All 87 tests passed on the development machine before publication of this
 experiment, including the original project tests. Tests cover multiple
 geometric staff sizes, conflicting hypotheses, abstention, evidence scope,
 independent training and test regions, and reviewed exemplar calibration.
@@ -135,5 +135,35 @@ Compare recognition with and without correction before adopting it.
 Current detectors assume approximately horizontal staffs; this is a design
 direction, not implemented distortion support.
 
-Next: context-guided event search, then independent annotated benchmark and
-end-to-end evaluation.
+## Sequential context-guided measure reader
+
+`measure_reader.read_measure` combines the generic visual modules on an explicit
+single-staff, single-voice interval and confirmed measure capacity (in eighth-note
+units). It identifies bounded non-staff ink regions in reading order. At each
+region, exact remaining capacities from all feasible non-skipped prefix
+interpretations determine which detector families are examined first.
+It retains each family's source evidence and all distinct supported rhythmic
+alternatives, and runs the existing bounded decoder over the combined lattice.
+An exhausted rhythm frontier does not stop the search: extra or contradictory
+visual evidence remains visible in the trace.
+
+This is a deliberately conservative integration step. All four detector families
+are still evaluated per isolated region, so reordered search is not yet a speedup.
+Regions containing several distinct centres or note steps, connected wide ink,
+or unsupported filled-head evidence are not silently reduced to a single event.
+A coarse outside-envelope ink check can flag unrecognized markings at the same
+horizontal position; it is not glyph-level segmentation and can miss marks
+inside envelopes. Staff-line rows and ink outside the observation band are not
+evaluated. The result retains both the decoder status and the stricter image
+evidence status. A mathematically full measure is not necessarily a correct
+reading. Whole-bar silence requires explicit caller context and visible evidence.
+
+Original fixtures cover mixed filled/hollow notes and rests, different scales,
+fractional rhythmic capacity, weak-flag reconsideration, explicit whole-bar
+semantics, unknown ink, extra events and connected regions. Stemless open heads
+retain whole and half possibilities. No automatic measure boundaries, arbitrary
+meters, dotted rhythm, beams, down-stem filled notes, chords, articulations,
+accidentals, or voice assignment are established. The reader is not wired into
+the CLI. Next steps: support connected/beamed and more common event structures,
+improve mark classification, then independent annotated benchmark and end-to-end
+evaluation.

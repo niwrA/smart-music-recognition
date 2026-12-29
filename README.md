@@ -19,6 +19,7 @@ The library now also contains independently testable research modules:
 - Bounded ledger-line recovery over shared inter-staff space, preserving competing staff assignments. Conventional rectangular half/whole rest hypotheses with explicit whole-measure context for duration decoding.
 
 - Conventional quarter, eighth and sixteenth rest hypotheses from parametric shapes, with a shared hook family and competing duration alternatives.
+- Experimental sequential measure reader: bounded non-staff ink regions, context-ranked note/rest searches, residual ink checks, explicit unresolved regions and rhythmic backtracking. The caller must confirm measure boundaries and monophonic capacity.
 
 These modules are experimental Python APIs, not yet integrated into the CLI's transcription path. They do not establish pitch, duration or complete score accuracy. See [recognition experiments](docs/recognition-experiments.md) for reproduction and limits.
 
