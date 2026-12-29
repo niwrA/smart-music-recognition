@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Direction-specific shared-head stem graph nodes: one or both voices can participate in separate beam chains with independent rhythmic durations and preserved shared physical evidence.
 - Physically separate shared-stem chord geometry from duration; beamed chord nodes and simultaneous independent chord stacks, plus isolated shared heads with two opposing independently verified unflagged stems.
 - Independent same-staff beam chains with mixed primary/secondary links, relational voice constraints, all-evidence onset-prefix pruning, and explicit explanation of weak hollow-like candidates contained inside a validated beam.
 - Two-voice rest recovery at staff-relative displaced positions, exclusive rest-duration hypotheses, and provisional contiguous secondary-voice coverage with exact entry anchors and explicit unnotated boundary spans.

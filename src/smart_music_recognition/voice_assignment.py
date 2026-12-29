@@ -1,6 +1,7 @@
 """Experimental two-voice image evidence and competing onset-column inference.
 
-Support isolated unflagged filled/hollow heads, shared-stem quarter chords and displaced rests.
+Support isolated filled/hollow heads, shared-stem chords, displaced rests,
+independent beam chains and isolated shared heads with separate stem directions.
 Stem direction is a bounded voice prior, not a hard assignment. Horizontal
 proximity proposes onset grouping; exact rhythmic cursors decide feasibility.
 No inferred rests or cross-staff voice assignment.
@@ -54,68 +55,73 @@ def _visual_candidates(image,staff,start,end):
     events=[];issues=[];explained=[]
     def is_same(a,b):
         return abs(a.x-b.x)<=.55*s and a.staff_step_from_top==b.staff_step_from_top
-    def add(h,q):
+    def stem_key(d):return d.x,d.y,d.direction
+    def continuous(d):
+        a,b=d.stem_span
+        return a>=staff.crop[1] and b<=staff.crop[3] and ink[a:b,d.stem_x].mean()>=.90
+    def shared_stems(h,ds):
+        # The two stems must be anchored to the same isolated physical head.
+        # Flag/beam ink is assessed later, independently for each direction.
+        nearby=[f for f in (*filled,*(q0.candidate for q0 in hollow))
+                if not is_same(h,f) and abs(f.x-h.x)<=1.5*s]
+        return (len(ds)==2 and not nearby and {d.direction for d in ds}=={-1,1}
+                and ds[0].stem_x-ds[1].stem_x>=.65*s and all(continuous(d) for d in ds))
+    def add(h,q,handled=()):
         ds=stem_evidence(ink,staff,h,start,end)
-        # One filled or hollow head can legitimately carry independent
-        # opposing stems in two voices. Require an isolated head column
-        # and two independently continuous unflagged strokes: otherwise
-        # a neighbouring voice/chord stem may imitate shared ownership.
-        shared=False
-        if len(ds)==2:
-            nearby=[f for f in (*filled,*(q0.candidate for q0 in hollow))
-                    if not is_same(h,f) and abs(f.x-h.x)<=1.5*s]
-            shared=(not nearby and {d.direction for d in ds}=={-1,1} and
-                    ds[0].stem_x-ds[1].stem_x>=.65*s and
-                    all(d.flag_columns_fraction<=.20 for d in ds))
-        if (len(ds)!=1 and not shared) or any(d.flag_columns_fraction>.20 for d in ds):
+        shared=shared_stems(h,ds)
+        if len(ds)!=1 and not shared:
             issues.append((h.x,h.x+1,"unsupported-or-competing-stem"));return
-        for d in ds:
-            a,b=d.stem_span
-            if a<staff.crop[1] or b>staff.crop[3] or ink[a:b,d.stem_x].mean()<.90:
-                issues.append((h.x,h.x+1,"disconnected-stem"));return
         headbox=q.box if q else (round(h.x-.8*s),round(h.y-.6*s),round(h.x+.8*s)+1,round(h.y+.6*s)+1)
         ring_score=(q.ring_coverage+q.minimum_arc_coverage)/2 if q is not None else 0.
         score=min(1.,h.match_score if q is None else max(ring_score,.8*ring_score+.2*.78))
         for i,d in enumerate(ds):
+            if stem_key(d) in handled:continue
+            if d.flag_columns_fraction>.20:
+                issues.append((h.x,h.x+1,"unsupported-or-competing-stem"));continue
+            if not continuous(d):
+                issues.append((h.x,h.x+1,"disconnected-stem"));continue
             a,b=d.stem_span
             stembox=(round(d.stem_x-.16*s),a,round(d.stem_x+.16*s)+1,b)
             o=EventObservation(f"parallel-{h.x}-{h.y}-{d.direction}",h.x,(EventHypothesis(
                 Fraction(2 if q is None else 4),(Head(1,h.staff_step_from_top),),score),))
-            # The physical head is owned once; each stem independently
-            # supports the corresponding event.
             raw=("shared-head",h,q,tuple(ds)) if shared else (h,q,d)
             events.append(VisualEvent(_voice_priors(o,d.direction),d.direction,
                                       ((headbox,) if i==0 else ())+ (stembox,),raw))
     consumed=tuple(h for c in (*chords,*competing_chords) for h in c.heads)
-    chord_by_anchor={};stems=[]
+    chord_by_anchor={};shared_by_anchor={};stems=[]
     for c in competing_chords:
         issues.append((c.x,c.x+1,"competing-shared-stem-ownership"))
     for c in chords:
         if any(is_same(h,q.candidate) for h in c.heads for q in hollow):
             issues.append((c.x,c.x+1,"competing-filled-hollow-chord"));continue
-        d=c.stem;chord_by_anchor[(d.x,d.y)]=c;stems.append(d)
+        d=c.stem;chord_by_anchor[stem_key(d)]=c;stems.append(d)
     # A validated chord stem is one graph node, not one node per head.
     eligible=[h for h in filled if not any(is_same(h,q) for q in consumed)
               and not any(is_same(h,q.candidate) for q in hollow)]
     for h in eligible:
         ds=stem_evidence(ink,staff,h,start,end)
-        if len(ds)==1:
-            d=ds[0];a,b=d.stem_span
-            if a>=staff.crop[1] and b<=staff.crop[3] and ink[a:b,d.stem_x].mean()>=.90:
+        if len(ds)==1 and continuous(ds[0]):stems.append(ds[0])
+        elif shared_stems(h,ds):
+            for d in ds:
                 stems.append(d)
+                shared_by_anchor[stem_key(d)]=(h,tuple(ds))
     groups,rejected=directed_beam_groups(image,staff,stems)
     beam_heads=set()
     for chain in rejected:
         issues.append((chain[0].x,chain[-1].x+1,"unsupported-beam-chain"))
-        beam_heads.update((d.x,d.y) for d in chain)
+        beam_heads.update(stem_key(d) for d in chain)
     for g in groups:
         gid=f"parallel-beam-{g.stems[0].direction}-{g.stems[0].x}-{g.stems[0].y}"
         for i,(d,obs) in enumerate(zip(g.stems,g.observations)):
-            key=(d.x,d.y);beam_heads.add(key)
+            key=stem_key(d);beam_heads.add(key)
             h=obs.alternatives[0];c=chord_by_anchor.get(key)
             if c is None:
                 o=EventObservation(obs.id,obs.x,(EventHypothesis(h.duration,(Head(1,h.step),),h.evidence_score),),gid)
                 extra=();raw=g
+                if key in shared_by_anchor:
+                    head,ds=shared_by_anchor[key]
+                    o=replace(o,id=f"parallel-shared-beam-{d.x}-{d.y}-{d.direction}")
+                    raw=("shared-head",head,None,ds,g)
             else:
                 chord=c.as_chord(h.duration)
                 o=from_chord(chord)
@@ -130,11 +136,14 @@ def _visual_candidates(image,staff,start,end):
         o=replace(from_chord(c.as_chord(2)),id=f"parallel-chord-{c.stem.x}-{c.stem.y}-{c.stem.direction}")
         events.append(VisualEvent(_voice_priors(o,c.stem.direction),c.stem.direction,c.support_boxes,c))
     for h in filled:
-        if (h.x,h.y) in beam_heads:continue
         if any(is_same(h,q) for q in consumed):continue
         if any(is_same(h,q.candidate) for q in hollow):
             issues.append((h.x,h.x+1,"competing-filled-hollow"));continue
-        add(h,None)
+        # A shared head may have two distinct graph nodes; a beamed stem
+        # must not consume the other stem's independent duration.
+        ds=stem_evidence(ink,staff,h,start,end)
+        if ds and all(stem_key(d) in beam_heads for d in ds):continue
+        add(h,None,beam_heads)
     for q in hollow:
         h=q.candidate
         # A double beam can mimic an open head. Reject only a weak,
@@ -160,7 +169,11 @@ def _visual_candidates(image,staff,start,end):
         if not q.stem_supported:
             issues.append((h.x,h.x+1,"unsupported-stemless-head"));continue
         add(h,q)
-    return sorted(events,key=lambda e:(e.observation.x,e.observation.id)),issues,tuple(explained)
+    seen=set();unique=[]
+    for e in sorted(events,key=lambda e:(e.observation.x,e.observation.id)):
+        boxes=tuple(b for b in e.support_boxes if b not in seen)
+        seen.update(boxes);unique.append(replace(e,support_boxes=boxes))
+    return unique,issues,tuple(explained)
 
 def _rest_events(image,staff,start,end,notes):
     """Only independent, source-supported rest glyphs; never blank pixels."""

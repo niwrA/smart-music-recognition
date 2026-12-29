@@ -626,12 +626,12 @@ includes the anchor position and direction so independent same-onset
 chords never collide. Unsupported flagged chords and failed beam chains
 remain unresolved. The standalone monophonic chord adapter is unchanged.
 
-A narrow shared-head case is also supported: an isolated head in a column
+The initial narrow shared-head case supported: an isolated head in a column
 with two opposite, independently continuous unflagged stems on distinct
 sides of that same head. A separate event is proposed for each stem,
 while the physical head support is owned once. Exact onset grouping
-requires two distinct voices. Competing nearby heads, flagged/beamed
-shared heads, displaced seconds and overlapping ownership remain
+requires two distinct voices. At that checkpoint, competing nearby heads, flagged/beamed
+shared heads, displaced seconds and overlapping ownership remained
 unsupported; no general multi-voice identity or chord-second recognition
 is claimed. Filled-head shared unisons are tested, while hollow-head
 shared unisons remain candidate-only and not benchmarked.
@@ -664,3 +664,40 @@ chord stacks against half/quarter notes, mixed primary/secondary chord
 beams and independent simultaneous chord stacks. All initial six
 low-resolution abstentions were recovered by the more targeted gap probe.
 No real-score or commercial converter accuracy is established.
+
+## Independent beams on one shared notehead
+
+A single printed filled head can serve two semantic events, even when
+their written durations differ. The beam graph now keys a stem by its
+head coordinates **and stem direction**. Only an isolated head with two
+opposite, separately continuous stems on physically distinct sides can
+enter opposing beam chains. Each validated chain supplies its own
+duration; consuming one stem does not consume the other. The unlinked
+stem remains eligible for an independently supported unflagged duration.
+The two events have distinct observation IDs, retain shared-head
+evidence and require compatible exact onset and voice timelines.
+Residual coverage is the union of the image support, not a count of
+semantic memberships.
+
+An unvalidated flagged stem or rejected chain remains unresolved;
+the reader must not use a valid duration from the other stem to repair it.
+This supports isolated filled heads, not arbitrary heads shared inside
+chord stacks, isolated flags, displaced seconds or cross-staff beams.
+Hollow-head shared unisons are not included in this benchmark.
+
+Reproduce the original generated development matrix:
+
+```sh
+PYTHONPATH=src:tests python tests/evaluate_shared_beams.py
+```
+
+The matrix varies scale (12, 16, 24 pixels per staff space), voice
+direction, common onset (first or interior), and single versus double
+beam durations against quarter or eighth notes. Exact event comparison
+checks voice, onset, duration and staff step; a separate check verifies
+two distinct direction-specific observations on the shared physical head.
+A deliberately broken shared beam must not yield a clean candidate.
+These fixtures are not a held-out or commercial converter benchmark.
+
+Final matrix: 48 generated measures, 768/768 exact events, zero extra
+events, 48/48 confirmed shared-head pairs and 48 complete candidates.

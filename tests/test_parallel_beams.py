@@ -10,7 +10,7 @@ from smart_music_recognition.voice_model import decode_voices
 from test_voice_model import col,note
 from test_voice_assignment import events
 
-def fixture(s=16,offset=0,mode="eighth",reverse=False,broken=False,chord_mode=None):
+def fixture(s=16,offset=0,mode="eighth",reverse=False,broken=False,chord_mode=None,shared_at=None):
     """One or two beamed voices, with independent note and duration oracle."""
     im=Image.new("L",(46*s,17*s),255);d=ImageDraw.Draw(im);top=6*s
     for i in range(5):d.line((2*s,top+i*s,44*s,top+i*s),fill=0,width=max(1,round(.065*s)))
@@ -21,6 +21,7 @@ def fixture(s=16,offset=0,mode="eighth",reverse=False,broken=False,chord_mode=No
         chord=(group is not None and chord_mode is not None and
                (chord_mode=="both" or voice==(1 if reverse else 0)) and
                (chord_mode=="all" or int(onset*2)%4==0))
+        if onset==shared_at:step=4
         if chord:step=1 if voice==0 else 7
         steps=(step,step-direction*2) if chord else (step,)
         y=top+step*s/2;t=-.3
@@ -37,12 +38,13 @@ def fixture(s=16,offset=0,mode="eighth",reverse=False,broken=False,chord_mode=No
             oval(.38,.25,255)
             if step%2==0:d.line((round(x-.7*s),round(y),round(x+.7*s),round(y)),fill=0,width=1)
         sx=round(x-direction*.53*s);tip=round(y+direction*3.1*s)
+        if shared_at is not None and group is not None:tip=round(top+(-1.6 if voice==0 else 5.6)*s)
         d.line((sx,round(top+steps[-1]*s/2),sx,tip),fill=0,width=max(1,round(.1*s)))
         if group is not None:stems.setdefault((voice,group),[]).append((sx,tip,dur))
         truth.append((voice,Fraction(onset),Fraction(dur),tuple(sorted(steps)) if chord_mode else step))
     fast=1 if reverse else 0;slow=1-fast
-    def step(v,j):return (1 if v==0 else 6)+(j%2)
-    if mode=="mixed":
+    def step(v,j):return (2 if v==0 else 6) if shared_at is not None else (1 if v==0 else 6)+(j%2)
+    if mode in ("mixed","mixed-quarter","mixed-both"):
         # Four eighth units: two sixteenths then an eighth, twice.
         # Repeat in second half of a 4/4 bar for eight units.
         for g in range(4):
@@ -50,9 +52,9 @@ def fixture(s=16,offset=0,mode="eighth",reverse=False,broken=False,chord_mode=No
                 draw_note(fast,2*g+t,dur,step(fast,j),g)
     else:
         for j in range(8):draw_note(fast,j,1,step(fast,j//4),j//4)
-    if mode=="both":
+    if mode in ("both","mixed-both"):
         for j in range(8):draw_note(slow,j,1,step(slow,j//4),j//4)
-    elif mode=="quarter":
+    elif mode in ("quarter","mixed-quarter"):
         for j in range(4):draw_note(slow,j*2,2,step(slow,j))
     else:
         for j in range(2):draw_note(slow,j*4,4,step(slow,j))
