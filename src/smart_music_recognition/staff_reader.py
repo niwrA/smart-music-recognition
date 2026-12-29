@@ -11,6 +11,7 @@ from .layout import analyze_page
 from .pitch_context import HeaderContext, read_header_context
 from .measure_reader import MeasureRead, read_measure
 from .chords import ChordCandidate, chord_candidates
+from .chord_measure import ChordMeasureRead, read_chord_measure
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class StaffMeasure:
     end_boundary: Boundary
     reading: MeasureRead | None
     chords: tuple[ChordCandidate,...] = ()
+    chord_reading: ChordMeasureRead | None = None
 
 
 @dataclass(frozen=True)
@@ -125,7 +127,8 @@ def _read_staff(image,staff,header,corroborated=()):
         # shared-stem evidence. Preserve it without pretending its pitches
         # are successive events or claiming a polyphonic decode.
         chords=chord_candidates(image,staff,a,z) if reading is not None and reading.status!="complete-candidate" else ()
-        measures.append(StaffMeasure((a,z),b,reading,chords))
+        chord_reading=read_chord_measure(image,staff,a,z,cap,reading,chords) if chords else None
+        measures.append(StaffMeasure((a,z),b,reading,chords,chord_reading))
         a=b.right
     tail=(a,staff.right+1) if not barriers or staff.right-barriers[-1].x>.55*staff.spacing else None
     status="complete-staff-candidate" if (measures and tail is None and

@@ -49,7 +49,7 @@ PYTHONPATH=src python tests/evaluate_auto_seed.py
 PYTHONPATH=src python tests/evaluate_mixed_shapes.py
 ```
 
-141 regression tests passed on the development machine before publication of this
+152 regression tests passed on the development machine before publication of this
 experiment, including the original project tests. Tests cover multiple
 geometric staff sizes, conflicting hypotheses, abstention, evidence scope,
 independent training and test regions, and reviewed exemplar calibration.
@@ -399,3 +399,51 @@ the unresolved status. Candidate stem coverage is not a probability.
 Original regression fixtures cover both stem directions, three scales,
 two and three heads, opposing stems, disconnected heads, flagged stems,
 single-note controls and preservation in the staff evidence trace. 
+
+
+## Chord-aware rhythmic model and parallel voice cursors
+
+`voice_model.py` introduces independent head coordinates (staff, staff step,
+optional explicitly recognized accidental), chord/rest/note hypotheses,
+and exact rational voice cursors. A chord has one duration independent
+of its head count. The caller supplies the number and capacities of voices
+and the candidate onset columns. A column constrains simultaneous
+observations to the same exact onset; different columns must advance time.
+The decoder never infers an onset from a numeric x-distance, invents a
+rest, or pads a voice to its capacity. Optional eligible-voice constraints
+are distinct from visual utility and soft priors.
+
+The search considers alternative durations, assignments and unresolved
+observations. It retains separate cursor states, visual and prior utility,
+and source observation identities. Per-position beams, a global memory
+bound and per-column branching cap limit computation. Truncation remains
+explicit even if a complete candidate survives. Voice-label permutations
+can be ambiguous; the model does not yet infer voice count, derive onset
+columns from engraving, resolve cross-voice accidentals or export MusicXML.
+
+`chord_measure.py` adapts supported isolated shared-stem chord windows from
+the existing image trace into single-voice chord events. It only replaces
+unresolved windows whose supported and unsupported filled-head centers
+agree with the chord candidate; it retains all other unexplained ink and
+does not consume competing marked events. It records individual staff
+steps, one duration and a separate residual-ink status. Chord accidentals
+and articulations remain unread. Staff measures retain this candidate
+alongside the original monophonic trace; the monophonic staff status is
+not silently upgraded.
+
+Reproduce the deterministic semantic benchmark:
+
+```sh
+PYTHONPATH=src:tests python tests/evaluate_voice_model.py
+```
+
+The generated test covers 72 measures (24 one-voice, 48 two-voice),
+494 events including 193 chords and 696 noteheads. Every measure provides
+one higher-scoring incorrect duration alternative. With supplied onset
+groups and eligible voices, the strongest interpretation matches all
+494 events (voice, onset, duration, head identities); 71 complete
+candidates and one candidate flagged for search truncation. No inserted
+or deleted events. This tests semantic constraints and adapters, not
+real-score visual recognition or automatic voice assignment. All music-like
+fixtures are original notation exercises. No private source score data
+or source-specific references are included.
