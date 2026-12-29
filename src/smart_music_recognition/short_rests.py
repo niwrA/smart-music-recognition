@@ -56,15 +56,18 @@ def _model(s,symbol,scale_x=1.,scale_y=1.,weight=1.):
                     (right-.19,yy+.22),(right,yy-.03)],.095)
     return np.asarray(im)>0
 
-def short_rest_candidates(image,staff,start_x,end_x,*,expected=tuple(DURATIONS)):
-    """Find bounded conventional-position symbols and retain close alternatives."""
+def short_rest_candidates(image,staff,start_x,end_x,*,expected=tuple(DURATIONS),center_offsets=(0,)):
+    """Find short rests at supplied staff-relative centre offsets (spaces)."""
     if not staff.left<=start_x<end_x<=staff.right+1:raise ValueError("invalid interval")
     if any(v not in DURATIONS for v in expected):raise ValueError("unsupported short rest")
     s=staff.spacing
     if s<8:return []
     ink=_ink(image);cy=round(staff.lines_y[2]);hy=round(2.15*s);hx=round(1.25*s)
+    offsets=tuple(center_offsets)
+    if not offsets or any(not -2<=v<=2 for v in offsets):raise ValueError("invalid rest centre offsets")
+    centers=tuple(cy+round(v*s) for v in offsets)
     margin=max(1,round(.16*s));lo=max(0,start_x-hx);hi=min(image.width,end_x+hx)
-    yl=max(staff.crop[1],cy-hy-margin);yh=min(staff.crop[3],cy+hy+margin+1)
+    yl=max(staff.crop[1],min(centers)-hy-margin);yh=min(staff.crop[3],max(centers)+hy+margin+1)
     if yh-yl<2*hy+1:return []
     raw=ink[yl:yh,lo:hi]
     valid=np.ones_like(raw,bool)
@@ -101,7 +104,7 @@ def short_rest_candidates(image,staff,start_x,end_x,*,expected=tuple(DURATIONS))
             peaks=(utility==ndi.maximum_filter(utility,size=(3,max(1,round(.65*s)))))&(utility>=.78)
             for a0,k in zip(*np.where(peaks)):
                 x=int(k+lo+hx);y=int(a0+yl+hy);a1=a0+2*hy+1
-                if not start_x<=x<end_x or abs(y-cy)>margin:continue
+                if not start_x<=x<end_x or min(abs(y-c) for c in centers)>margin:continue
                 vg=valid[a0:a1,k:k+p.shape[1]]
                 pm=p&vg
                 local=visible[a0:a1,k:k+p.shape[1]]
@@ -118,7 +121,7 @@ def short_rest_candidates(image,staff,start_x,end_x,*,expected=tuple(DURATIONS))
     # Retain one peak per symbol/location, keeping plausible competing types.
     kept=[]
     for q in sorted(proposals,key=lambda q:(-q.score,q.x,q.y,q.symbol)):
-        if not any(q.symbol==r.symbol and abs(q.x-r.x)<.75*s for r in kept):kept.append(q)
+        if not any(q.symbol==r.symbol and abs(q.x-r.x)<.75*s and abs(q.y-r.y)<.8*s for r in kept):kept.append(q)
     return sorted(kept,key=lambda q:(q.x,q.symbol))
 
 def short_rest_observation(candidates):

@@ -83,12 +83,20 @@ class VoiceState:
     def utility(self):return self.visual_utility+self.prior_utility
 
 @dataclass(frozen=True)
+class UnnotatedBoundary:
+    """Provisional boundary coverage, not an observed rest or silent note."""
+    voice: int
+    start: Fraction
+    end: Fraction
+
+@dataclass(frozen=True)
 class VoiceResult:
     status: str
     strongest: VoiceState
     best_complete: VoiceState | None
     alternatives: tuple[VoiceState,...]
     search_truncated: bool
+    unnotated_boundaries: tuple[UnnotatedBoundary,...] = ()
 
 def from_monophonic(observation, *, staff=1, eligible_voices=()):
     """Lossless rhythmic/head adapter, before effective accidental mapping."""
@@ -105,18 +113,24 @@ def from_chord(chord, *, staff=1, eligible_voices=()):
         score,eligible_voices),))
 
 def decode_voices(columns, capacities, *, min_evidence=.55, max_states=4096,
-                  beam_per_position=32, max_column_branches=10000, ambiguity_margin=.12):
+                  beam_per_position=32, max_column_branches=10000, ambiguity_margin=.12,
+                  partial_voice=None):
     """Bounded left-to-right search over exact parallel rhythmic cursors.
 
     Each retained event in a column must start at the same onset; distinct
     columns must advance time. Chords advance only their own voice once.
     Skips are explicit unresolved evidence; no voice is padded to capacity.
+    Optionally one secondary voice may enter at a simultaneous onset
+    anchored by a full voice. It must remain contiguous until its last
+    observed event. No leading/trailing rests are generated.
     Voice names are caller identities, so unconstrained permutations can
     remain ambiguous. Not a calibrated classifier or automatic voice count.
     """
     columns=tuple(columns);caps=tuple(Fraction(c) for c in capacities)
     if not 1<=len(caps)<=4 or any(c<=0 for c in caps) or not 0<=min_evidence<=1 or min(max_states,beam_per_position,max_column_branches)<2 or ambiguity_margin<0:
         raise ValueError("invalid voice decoder constraints")
+    if partial_voice is not None and (len(caps)!=2 or partial_voice not in (0,1) or caps[0]!=caps[1]):
+        raise ValueError("partial voice requires two equal measure capacities")
     if any(b.x<=a.x for a,b in zip(columns,columns[1:])):raise ValueError("ordered distinct columns required")
     obs=tuple(o for col in columns for o in col.observations)
     if len({o.id for o in obs})!=len(obs):raise ValueError("duplicate observation identity")
@@ -151,6 +165,8 @@ def decode_voices(columns, capacities, *, min_evidence=.55, max_states=4096,
                     truncated=True;return
                 branches+=1
                 if i==len(col.observations):
+                    if partial_voice is not None and state.cursors[partial_voice]==0 and partial_voice in used and len(used)!=2:
+                        return  # first event must share a supported onset with the full voice
                     nxt=VoiceState(cursors,onset if onset is not None else state.last_onset,
                                    state.events+events,state.unresolved+skips,visual,prior)
                     keep(nxt)
@@ -162,8 +178,11 @@ def decode_voices(columns, capacities, *, min_evidence=.55, max_states=4096,
                     if h.evidence_score<min_evidence:continue
                     for v in h.eligible_voices or tuple(range(len(caps))):
                         t=cursors[v]
+                        if v==partial_voice and state.cursors[v]==0 and v not in used:
+                            # An exact anchor, never a guess based on x distance.
+                            t=onset if onset is not None else state.cursors[1-v]
                         if v in used or (onset is not None and t!=onset) or (state.last_onset is not None and t<=state.last_onset) or t+h.duration>caps[v]:continue
-                        c=list(cursors);c[v]+=h.duration
+                        c=list(cursors);c[v]=t+h.duration
                         walk(i+1,tuple(c),events+(VoiceEvent(o.id,o.x,v,t,h),),skips,
                              visual+h.evidence_score,prior+h.prior,t,used|{v})
                 walk(i+1,cursors,events,skips+(o.id,),visual-.7*max(h.evidence_score for h in o.alternatives),prior,onset,used)
@@ -180,11 +199,25 @@ def decode_voices(columns, capacities, *, min_evidence=.55, max_states=4096,
         if not active:
             # A deliberately tiny branch budget can exhaust the search.
             return VoiceResult("candidate-search-truncated",state,None,(),True)
-    strongest=active[0];complete=[q for q in active if q.cursors==caps]
+    strongest=active[0]
+    def completed(q):
+        if partial_voice is None:return q.cursors==caps
+        # A partial candidate must contain a real secondary event and
+        # an unnotated boundary span, not just another full-voice path.
+        secondary=[e for e in q.events if e.voice==partial_voice]
+        return (q.cursors[1-partial_voice]==caps[1-partial_voice] and bool(secondary)
+                and (secondary[0].onset>0 or q.cursors[partial_voice]<caps[partial_voice]))
+    complete=[q for q in active if completed(q)]
     best=complete[0] if complete else None
     if not best or strongest!=best:status="unresolved"
     elif best.unresolved:status="candidate-with-unexplained-evidence"
     elif len(complete)>1 and best.utility-complete[1].utility<=ambiguity_margin:status="ambiguous"
     elif truncated:status="candidate-search-truncated"
-    else:status="complete-candidate"
-    return VoiceResult(status,strongest,best,tuple(active[:5]),truncated)
+    else:status="complete-candidate" if partial_voice is None else "partial-voice-candidate"
+    boundaries=[]
+    if partial_voice is not None and best==strongest and not strongest.unresolved:
+        first=next(e.onset for e in strongest.events if e.voice==partial_voice)
+        end=strongest.cursors[partial_voice]
+        if first>0:boundaries.append(UnnotatedBoundary(partial_voice,Fraction(0),first))
+        if end<caps[partial_voice]:boundaries.append(UnnotatedBoundary(partial_voice,end,caps[partial_voice]))
+    return VoiceResult(status,strongest,best,tuple(active[:5]),truncated,tuple(boundaries))

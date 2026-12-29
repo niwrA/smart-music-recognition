@@ -465,10 +465,10 @@ separate onset columns (at most 32 layouts); an exact same-x group is a
 candidate column, not proof of simultaneity. Exact rational voice cursors
 determine feasible onsets, not proportional horizontal spacing. Competing
 groupings and search truncation remain visible. There is no inferred rest
-or automatic padding. The current model assumes exactly two full voices
-with supplied equal capacities; it does not yet support partial voices,
-rests, independent flags/beams, overlapping/unison heads, cross-staff notes
-or arbitrary crowded scores. Stem direction is not a general voice identity
+or automatic padding. The original model assumes exactly two full voices
+with supplied equal capacities. The following experiment extends this with
+rests and anchored partial coverage. Independent flags/beams, overlapping/unison
+heads, cross-staff notes and arbitrary crowded scores remain unsupported. Stem direction is not a general voice identity
 classifier. The staff reader triggers this additional recovery only when
 the monophonic and isolated-chord readings fail and preserves the original
 unresolved status alongside the parallel candidate. No MusicXML export is
@@ -492,3 +492,52 @@ decoder also accepts shared-stem quarter chord hypotheses, but the
 matrix does not establish their visual recognition accuracy. The
 negative controls in the regression suite retain unexplained ink and
 abstain when no second voice is supported.
+
+## Displaced rests and anchored partial voice coverage
+
+The displaced-rest search is triggered by residual foreground ink outside
+independently supported note/stem/chord envelopes. It checks the original
+image, not an image manufactured by masking notes. Rectangular rest
+attachments may occur at any of the five staff lines, and the original
+short-rest family searches centres at half-space offsets within two staff
+spaces of the middle line. Default monophonic detectors retain their
+conventional placement bounds. Rest candidates intersecting note support
+boxes are not independently consumed; overlapping rest proposals become
+exclusive alternatives, with the strongest region preserved for residual
+checks. More complex collisions and ledger-line rests remain unsupported.
+Displacement supplies a bounded soft voice preference, while centrally
+placed rests carry no directional preference. Whole/half/quarter/eighth/
+sixteenth duration hypotheses are retained; only quarter and half rests
+are measured in the visual matrix below. Opposing simultaneous note stems
+are still required as separate evidence of two voices.
+
+When no full-coverage interpretation accounts for every supported glyph,
+the decoder can compare partial coverage in either voice. One voice
+must still cover the whole measure, with the other voice's first event
+anchored to a supported simultaneous onset. The secondary voice advances
+contiguously; no internal gaps or invented rests are allowed. The
+result distinguishes `partial-voice-candidate` and stores explicit
+`UnnotatedBoundary` intervals, not a claim that the missing time is silent
+or that engraving actually omits rests. Full-coverage interpretations
+are retained as alternatives. Unexplained ink, candidate ambiguity, and
+search truncation still limit acceptance. This is not arbitrary voice
+entry, mid-measure reactivation or automatic voice-count inference.
+
+Reproduce the generated visual stress matrix:
+
+```sh
+PYTHONPATH=src:tests python tests/evaluate_parallel_rests.py
+```
+
+The matrix varies scale, horizontal displacement, upper/lower rest
+placement and leading/trailing partial coverage. Fixtures are original,
+share geometry with development tests and are not held-out real music.
+
+Result: 63 generated measures, 396/396 exact voice/onset/duration/staff-step
+(or rest) events, zero extra events. All 36 explicit-rest measures were
+complete candidates and all 27 partial-coverage measures were separately
+labelled partial voice candidates. No failed matrix cases. Negative
+controls reject an unanchored entry and an unexplained internal gap;
+both possible primary voice roles and source observation orders are
+covered by semantic tests. No real-score accuracy or PlayScore 2 parity
+is established by this matrix.

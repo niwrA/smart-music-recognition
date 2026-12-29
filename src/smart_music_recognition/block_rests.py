@@ -21,15 +21,17 @@ class BlockRest:
     fill: float
     score: float
 
-def block_rest_candidates(image,staff,start_x,end_x,*,expected=("rest.whole","rest.half")):
-    """Only conventional locations, bounded x search, no invented rests."""
+def block_rest_candidates(image,staff,start_x,end_x,*,expected=("rest.whole","rest.half"),shifted=False):
+    """Bounded x search; optionally allow voice-displaced staff-line attachments."""
     if not staff.left<=start_x<end_x<=staff.right+1:raise ValueError("invalid interval")
     if any(v not in ("rest.whole","rest.half") for v in expected):raise ValueError("unsupported block rest")
     s=staff.spacing
     if s<8:return []
     ink=_ink(image)
     result=[]
-    for symbol,line_index,direction in (("rest.whole",1,1),("rest.half",2,-1)):
+    placements=(("rest.whole",1,1),("rest.half",2,-1))
+    if shifted:placements=tuple((symbol,i,direction) for symbol,direction in (("rest.whole",1),("rest.half",-1)) for i in range(5))
+    for symbol,line_index,direction in placements:
         if symbol not in expected:continue
         line=staff.lines_y[line_index]
         # Determine actual line thickness from its long run; a note/rest may

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Two-voice rest recovery at staff-relative displaced positions, exclusive rest-duration hypotheses, and provisional contiguous secondary-voice coverage with exact entry anchors and explicit unnotated boundary spans.
 - Experimental image-derived two-voice hypotheses: limited onset split/merge search, soft stem-direction priors, independent stem/ring evidence and residual-ink guards; recovery retained alongside unresolved staff measures.
 - Chord-aware bounded multi-voice rhythmic decoder; independent voice timelines, exact onset columns, explicit unresolved paths and isolated-chord measure recovery. Original 494-event semantic benchmark.
 - Scoped continuation header candidates with meter provenance and conservative signature checks; shared-stem quarter chord hypotheses and unresolved-measure evidence retention.
