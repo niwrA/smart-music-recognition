@@ -33,7 +33,18 @@ def beam_group(image, staff, start_x, end_x):
     if any(not 1.15*s<=b.x-a.x<=7*s for a,b in zip(heads,heads[1:])):return None
     stem_sets=[stem_evidence(ink,staff,h,start_x,end_x) for h in heads]
     if any(len(z)!=1 for z in stem_sets):return None
-    stems=tuple(z[0] for z in stem_sets)
+    return beam_group_from_stems(image,staff,tuple(z[0] for z in stem_sets))
+
+
+def beam_group_from_stems(image,staff,stems):
+    """Validate a proposed chain of specific independently found stems.
+
+    Other heads in the same x-range do not belong to this chain simply
+    because they are nearby. All beam bands still require original ink.
+    """
+    s=staff.spacing;ink=_ink(image);stems=tuple(stems)
+    if not 2<=len(stems)<=12:return None
+    if any(not 1.15*s<=b.x-a.x<=7*s for a,b in zip(stems,stems[1:])):return None
     direction=stems[0].direction
     if any(z.direction!=direction for z in stems):return None
     valid=np.ones(ink.shape[0],bool)
@@ -58,9 +69,9 @@ def beam_group(image, staff, start_x, end_x):
         def band(offset):
             h=hits(offset)[interior]
             return float(h.mean()) if len(h) else 0.
-        primary=max((band(o),o) for o in (.08,.16,.24))
+        primary=max(((band(o),o) for o in (.08,.16,.24)),key=lambda v:(v[0],-abs(v[1]-.16)))
         if primary[0]<.86:return None
-        secondary=max((band(o),o) for o in (.52,.64,.76,.88))
+        secondary=max(((band(o),o) for o in (.52,.64,.76,.88)),key=lambda v:(v[0],-abs(v[1]-.76)))
         third=max(band(o) for o in (1.05,1.20,1.35))
         if third>.35:return None
         segments=[(primary[1],0,len(xs))]
@@ -113,3 +124,30 @@ def beam_group(image, staff, start_x, end_x):
         boxes.extend(((round(d.x-.8*s),round(d.y-.6*s),round(d.x+.8*s)+1,round(d.y+.6*s)+1),
                       (round(d.stem_x-.18*s),d.stem_span[0],round(d.stem_x+.18*s)+1,d.stem_span[1])))
     return BeamGroup(stems,count,tuple(qualities),obs,tuple(boxes),tuple(counts),tuple(edges))
+
+
+def directed_beam_groups(image,staff,stems):
+    """Search adjacent independently supported stems in each direction.
+
+    A gap without beam evidence breaks the chain. Retain a chain only if
+    its complete geometry can be validated; never jump across another
+    candidate stem in the same direction. Returns groups and unresolved
+    chains, in source coordinates.
+    """
+    groups=[];unresolved=[]
+    for direction in (-1,1):
+        ordered=sorted((d for d in stems if d.direction==direction),key=lambda d:(d.x,d.y))
+        chain=[]
+        def finish():
+            if len(chain)<2:return
+            g=beam_group_from_stems(image,staff,chain)
+            if g is None:unresolved.append(tuple(chain))
+            else:groups.append(g)
+        for a,b in zip(ordered,ordered[1:]):
+            if beam_group_from_stems(image,staff,(a,b)) is not None:
+                if not chain:chain.append(a)
+                chain.append(b)
+            else:
+                finish();chain=[]
+        finish()
+    return tuple(groups),tuple(unresolved)

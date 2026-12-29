@@ -50,6 +50,7 @@ class EventObservation:
     id: str
     x: int
     alternatives: tuple[EventHypothesis,...]
+    beam_group: str | None = None
 
     def __post_init__(self):
         if not self.id or self.x<0 or not self.alternatives:raise ValueError("invalid event observation")
@@ -114,7 +115,7 @@ def from_chord(chord, *, staff=1, eligible_voices=()):
 
 def decode_voices(columns, capacities, *, min_evidence=.55, max_states=4096,
                   beam_per_position=32, max_column_branches=10000, ambiguity_margin=.12,
-                  partial_voice=None):
+                  partial_voice=None,require_all=False):
     """Bounded left-to-right search over exact parallel rhythmic cursors.
 
     Each retained event in a column must start at the same onset; distinct
@@ -136,8 +137,17 @@ def decode_voices(columns, capacities, *, min_evidence=.55, max_states=4096,
     if len({o.id for o in obs})!=len(obs):raise ValueError("duplicate observation identity")
     if any(v>=len(caps) for o in obs for h in o.alternatives for v in h.eligible_voices):raise ValueError("unknown voice")
     if any(len(col.observations)>8 for col in columns):raise ValueError("column exceeds supported bound")
+    # A validated physical beam links consecutive notes of one voice;
+    # stem direction itself is still only a soft prior.
+    previous={};last_member={}
+    for o in obs:
+        if o.beam_group is not None:
+            if any(not h.heads for h in o.alternatives):raise ValueError("beam member must be a note")
+            previous[o.id]=last_member.get(o.beam_group)
+            last_member[o.beam_group]=o.id
     active=[VoiceState(tuple(Fraction(0) for _ in caps))];truncated=False
     for col in columns:
+        prior_active=active
         buckets={}
         retained=0
         def keep(nxt):
@@ -182,10 +192,15 @@ def decode_voices(columns, capacities, *, min_evidence=.55, max_states=4096,
                             # An exact anchor, never a guess based on x distance.
                             t=onset if onset is not None else state.cursors[1-v]
                         if v in used or (onset is not None and t!=onset) or (state.last_onset is not None and t<=state.last_onset) or t+h.duration>caps[v]:continue
+                        predecessor=previous.get(o.id)
+                        if predecessor is not None:
+                            prev=next((e for e in state.events if e.observation_id==predecessor),None)
+                            if prev is None or prev.voice!=v or prev.onset+prev.hypothesis.duration!=t:continue
                         c=list(cursors);c[v]=t+h.duration
                         walk(i+1,tuple(c),events+(VoiceEvent(o.id,o.x,v,t,h),),skips,
                              visual+h.evidence_score,prior+h.prior,t,used|{v})
-                walk(i+1,cursors,events,skips+(o.id,),visual-.7*max(h.evidence_score for h in o.alternatives),prior,onset,used)
+                if not require_all:
+                    walk(i+1,cursors,events,skips+(o.id,),visual-.7*max(h.evidence_score for h in o.alternatives),prior,onset,used)
             walk(0,state.cursors,(),(),state.visual_utility,state.prior_utility,None,set())
         active=[]
         for states in buckets.values():
@@ -197,6 +212,12 @@ def decode_voices(columns, capacities, *, min_evidence=.55, max_states=4096,
         active.sort(key=lambda q:(-q.utility,repr(q)))
         if len(active)>max_states:truncated=True;active=active[:max_states]
         if not active:
+            # In evidence-essential search, grammar may rule out a
+            # prefix without any search truncation. Preserve that prefix.
+            if require_all:
+                q=prior_active[0];seen={e.observation_id for e in q.events}
+                q=VoiceState(q.cursors,q.last_onset,q.events,tuple(o.id for o in obs if o.id not in seen),q.visual_utility,q.prior_utility)
+                return VoiceResult("candidate-search-truncated" if truncated else "unresolved",q,None,(),truncated)
             # A deliberately tiny branch budget can exhaust the search.
             return VoiceResult("candidate-search-truncated",state,None,(),True)
     strongest=active[0]

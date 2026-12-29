@@ -3,7 +3,7 @@
 Support isolated unflagged filled/hollow heads, shared-stem quarter chords and displaced rests.
 Stem direction is a bounded voice prior, not a hard assignment. Horizontal
 proximity proposes onset grouping; exact rhythmic cursors decide feasibility.
-No inferred rests, polyphonic beaming or cross-staff voice assignment.
+No inferred rests or cross-staff voice assignment.
 """
 from dataclasses import dataclass,replace
 from fractions import Fraction
@@ -11,6 +11,7 @@ from .vision import _ink,filled_head_candidates
 from .measure_evidence import stem_evidence
 from .hollow_heads import hollow_head_candidates
 from .chords import chord_candidates
+from .beams import directed_beam_groups
 from .block_rests import block_rest_candidates
 from .short_rests import short_rest_candidates,DURATIONS
 from .measure_reader import _nonstaff_ink,_ink_windows,_residual,Evidence
@@ -34,6 +35,7 @@ class VoiceAssignmentRead:
     grouping_truncated: bool
     alternate_decodings: tuple[VoiceResult,...] = ()
     alternate_columns: tuple[tuple[OnsetColumn,...],...] = ()
+    explained_artifacts: tuple[object,...] = ()
 
 def _voice_priors(o,direction):
     # Conventional upper voice prefers upward stems, lower voice downward.
@@ -49,7 +51,7 @@ def _visual_candidates(image,staff,start,end):
     filled=filled_head_candidates(image,bounded,min_match=.80)
     hollow=hollow_head_candidates(image,staff,start,end)
     chords=chord_candidates(image,staff,start,end)
-    events=[];issues=[]
+    events=[];issues=[];explained=[]
     def is_same(a,b):
         return abs(a.x-b.x)<=.55*s and a.staff_step_from_top==b.staff_step_from_top
     def add(h,q):
@@ -73,18 +75,64 @@ def _visual_candidates(image,staff,start,end):
             issues.append((c.x,c.x+1,"competing-filled-hollow-chord"));continue
         o=from_chord(c)
         events.append(VisualEvent(_voice_priors(o,c.direction),c.direction,c.support_boxes,c))
+    # Separate the single-head stem candidates before following beam
+    # connections. A beam can cross columns occupied by the other voice.
+    eligible=[h for h in filled if not any(is_same(h,q) for q in consumed)
+              and not any(is_same(h,q.candidate) for q in hollow)]
+    stems=[]
+    for h in eligible:
+        ds=stem_evidence(ink,staff,h,start,end)
+        if len(ds)==1:
+            d=ds[0];a,b=d.stem_span
+            if a>=staff.crop[1] and b<=staff.crop[3] and ink[a:b,d.stem_x].mean()>=.90:
+                stems.append(d)
+    groups,rejected=directed_beam_groups(image,staff,stems)
+    beam_heads=set()
+    for chain in rejected:
+        issues.append((chain[0].x,chain[-1].x+1,"unsupported-beam-chain"))
+        beam_heads.update((d.x,d.y) for d in chain)
+    for g in groups:
+        gid=f"parallel-beam-{g.stems[0].direction}-{g.stems[0].x}-{g.stems[0].y}"
+        for i,(d,obs) in enumerate(zip(g.stems,g.observations)):
+            beam_heads.add((d.x,d.y))
+            h=obs.alternatives[0]
+            o=EventObservation(obs.id,obs.x,(EventHypothesis(h.duration,(Head(1,h.step),),h.evidence_score),),gid)
+            # Group support is owned once; the complete relationship is
+            # preserved on all events through the group ID and raw evidence.
+            events.append(VisualEvent(_voice_priors(o,d.direction),d.direction,
+                                      g.support_boxes if i==0 else (),g))
     for h in filled:
+        if (h.x,h.y) in beam_heads:continue
         if any(is_same(h,q) for q in consumed):continue
         if any(is_same(h,q.candidate) for q in hollow):
             issues.append((h.x,h.x+1,"competing-filled-hollow"));continue
         add(h,None)
     for q in hollow:
         h=q.candidate
+        # A double beam can mimic an open head. Reject only a weak,
+        # non-enclosed ring whose entire ink belongs to a validated beam
+        # and whose apparent stem actually belongs to that same chain.
+        if q.enclosed_hole_area==0 and h.match_score<.70:
+            ds=stem_evidence(ink,staff,h,start,end)
+            x0,y0,x1,y1=q.box
+            x0,y0=max(0,x0),max(0,y0);x1,y1=min(image.width,x1),min(image.height,y1)
+            for g in groups:
+                if not any(abs(d.stem_x-b.stem_x)<=.2*s for d in ds for b in g.stems):continue
+                patch=ink[y0:y1,x0:x1].copy()
+                if not patch.any():continue
+                for a,b,c,d in g.support_boxes:
+                    a,c=max(a,x0),min(c,x1);b,d=max(b,y0),min(d,y1)
+                    if a<c and b<d:patch[b-y0:d-y0,a-x0:c-x0]=False
+                if not patch.any():
+                    explained.append((q,g));break
+            else:
+                g=None
+            if g is not None:continue
         if any(is_same(h,f) for f in filled):continue
         if not q.stem_supported:
             issues.append((h.x,h.x+1,"unsupported-stemless-head"));continue
         add(h,q)
-    return sorted(events,key=lambda e:(e.observation.x,e.observation.id)),issues
+    return sorted(events,key=lambda e:(e.observation.x,e.observation.id)),issues,tuple(explained)
 
 def _rest_events(image,staff,start,end,notes):
     """Only independent, source-supported rest glyphs; never blank pixels."""
@@ -124,7 +172,7 @@ def _rest_events(image,staff,start,end,notes):
         out.append(VisualEvent(_voice_priors(o,position),0,(q.box,),tuple(g)))
     return out,issues
 
-def onset_layouts(events,spacing,*,limit=32):
+def onset_layouts(events,spacing,*,limit=32,feasible=None):
     """Enumerate bounded split/merge alternatives for close distinct x groups.
 
     Exact same x observations share a column. Near x positions may either
@@ -147,14 +195,32 @@ def onset_layouts(events,spacing,*,limit=32):
             if groups[j][0].x-groups[i][0].x>.75*spacing:break
             obs+=groups[j]
             if j>i and len(obs)>2:break
-            walk(j+1,cols+[OnsetColumn(obs[0].x,tuple(obs))])
+            candidate=cols+[OnsetColumn(obs[0].x,tuple(obs))]
+            if feasible is None or feasible(tuple(candidate)):walk(j+1,candidate)
     walk(0,[])
     return tuple(layouts),truncated
 
 def assign_voices(events,spacing,capacity,*,layout_limit=32):
     """Try alternative geometrical columns with two independent cursors."""
-    layouts,truncated=onset_layouts(events,spacing,limit=layout_limit)
-    results=[(cols,decode_voices(cols,(capacity,capacity))) for cols in layouts]
+    caps=(capacity,capacity);prefix_truncated=False
+    def feasible(cols):
+        nonlocal prefix_truncated
+        r=decode_voices(cols,caps,require_all=True)
+        prefix_truncated |= r.search_truncated
+        return r.search_truncated or len(r.strongest.events)==sum(len(c.observations) for c in cols)
+    # Dense alternating beams can produce exponentially many split/merge
+    # layouts. Try the all-evidence grammar first and prune an impossible
+    # prefix only after an untruncated rhythmic search establishes failure.
+    strict=[]
+    if any(e.observation.beam_group for e in events):
+        layouts,truncated=onset_layouts(events,spacing,limit=layout_limit,feasible=feasible)
+        strict=[(cols,decode_voices(cols,caps,require_all=True)) for cols in layouts]
+        if any(r.best_complete is not None for _,r in strict):
+            results=strict;truncated |= prefix_truncated
+        else:strict=[]
+    if not strict:
+        layouts,truncated=onset_layouts(events,spacing,limit=layout_limit)
+        results=[(cols,decode_voices(cols,caps)) for cols in layouts]
     # Try partial coverage only if no full candidate explains all glyphs.
     # Preserve full interpretations as alternatives; partial status never
     # claims that a missing boundary span is a printed rest.
@@ -182,10 +248,10 @@ def assign_voices(events,spacing,capacity,*,layout_limit=32):
 def read_parallel_measure(image,staff,start,end,capacity):
     """Narrow two-voice recovery; require observed opposing concurrent stems."""
     if not staff.left<=start<end<=staff.right+1:raise ValueError("invalid measure bounds")
-    events,issues=_visual_candidates(image,staff,start,end);s=staff.spacing
+    events,issues,explained=_visual_candidates(image,staff,start,end);s=staff.spacing
     if not any(a.direction*b.direction==-1 and abs(a.observation.x-b.observation.x)<=.75*s
                for i,a in enumerate(events) for b in events[i+1:]):
-        return VoiceAssignmentRead("unsupported-voice-structure",tuple(events),(),None,tuple(issues),0,False)
+        return VoiceAssignmentRead("unsupported-voice-structure",tuple(events),(),None,tuple(issues),0,False,explained_artifacts=explained)
     rests,rest_issues=_rest_events(image,staff,start,end,events)
     events=sorted(events+rests,key=lambda e:(e.observation.x,e.observation.id));issues+=rest_issues
     local,y0,_=_nonstaff_ink(image,staff,start,end)
@@ -197,7 +263,7 @@ def read_parallel_measure(image,staff,start,end,capacity):
     # Crowded or long intervals can be missegmented; abstain before decoding
     # beyond the supported search envelope.
     if len(events)>32 or any(sum(f.observation.x==e.observation.x for f in events)>8 for e in events):
-        return VoiceAssignmentRead("unsupported-voice-density",tuple(events),(),None,tuple(issues),0,True)
+        return VoiceAssignmentRead("unsupported-voice-density",tuple(events),(),None,tuple(issues),0,True,explained_artifacts=explained)
     status,cols,decoding,others,other_cols,truncated=assign_voices(events,s,capacity)
     if issues:status="unresolved-image-evidence"
-    return VoiceAssignmentRead(status,tuple(events),cols,decoding,tuple(issues),len(set((cols,*other_cols))),truncated,others,other_cols)
+    return VoiceAssignmentRead(status,tuple(events),cols,decoding,tuple(issues),len(set((cols,*other_cols))),truncated,others,other_cols,explained)

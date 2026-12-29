@@ -61,3 +61,44 @@ A state tracks staff and clef, key/time signatures, bar position, current voices
 Use independently verified ground truth, stable input hashes, disjoint tuning / validation / held-out sets, and original synthetic fixtures with exact labels. Compare note pitch, onset, duration, voice, accidental, chord, rest, articulation, structural and complete-measure accuracy, plus time and human correction effort. Compare different engravings of the same passage as a consistency test, not independent generalization evidence. Use the user's established converter as a practical baseline when authorized. Never claim parity before measurement.
 
 Long-term: direct PDF glyph/geometry evidence; multi-staff alignment; constrained decoding with model candidates; synthetic training; independent render-back verification; MusicXML export.
+
+## Portable recognition core and consumer projections (design direction)
+
+The recognition algorithm and its evidence/notation model should be developed
+once, independently of any consumer's UI, PDF renderer or programming
+language. The Python research implementation remains the executable reference
+while the contract and performance requirements are established; a production
+runtime or port is not yet selected.
+
+The proposed boundary is a versioned, deterministic request/result contract:
+
+- Input: authorized page raster(s) or documented digital/PDF geometry, source
+  coordinate system and dimensions, optional explicit context, recognition
+  options and resource limits. PDF rendering and file access are host adapters.
+- Output: source-coordinate evidence, candidate alternatives, document/staff
+  and measure identities, exact rational onset/duration, canonical events,
+  voice/chord/beam relationships, confidence diagnostics and unresolved regions.
+  Recognition evidence, provisional notation, and exported MusicXML remain
+  separate. A missing capability or incomplete result must not silently become
+  a complete transcription.
+- Language-neutral schema and original conformance fixtures with stable expected
+  semantic results. Version the contract and dictionary/profiles independently;
+  validate compatible inputs and retain original coordinates across transforms.
+  Test output equivalence, resource limits, determinism and numeric tolerances
+  across runtimes before claiming portability.
+
+Future projections requested by the project owner:
+
+1. .NET/C# NuGet package that exposes typed contract and invocation APIs to
+   Smart Musician Studio and other .NET consumers.
+2. TypeScript library providing typed request/result APIs usable by web clients,
+   including Tango Arranger; do not duplicate recognition heuristics in it.
+3. WebAssembly build for portable/local browser execution, with host-controlled
+   memory/time bounds and worker-friendly integration where appropriate.
+
+A native or WebAssembly-compatible shared core, native binding, local process,
+or service adapter can be evaluated against the common contract. The choice
+depends on measured accuracy, CPU/memory, deployment and dependency portability;
+do not assume current scientific Python dependencies can be packaged unchanged
+for every runtime. These are distribution/architecture requirements, not
+implemented packages or a commitment to a specific implementation language.

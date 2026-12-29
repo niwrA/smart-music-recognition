@@ -467,8 +467,9 @@ determine feasible onsets, not proportional horizontal spacing. Competing
 groupings and search truncation remain visible. There is no inferred rest
 or automatic padding. The original model assumes exactly two full voices
 with supplied equal capacities. The following experiment extends this with
-rests and anchored partial coverage. Independent flags/beams, overlapping/unison
-heads, cross-staff notes and arbitrary crowded scores remain unsupported. Stem direction is not a general voice identity
+rests and anchored partial coverage. Independent flags, overlapping/unison heads, cross-staff notes and arbitrary
+crowded scores remain unsupported. The later directed-beam experiment extends
+this with bounded primary/secondary beam chains. Stem direction is not a general voice identity
 classifier. The staff reader triggers this additional recovery only when
 the monophonic and isolated-chord readings fail and preserves the original
 unresolved status alongside the parallel candidate. No MusicXML export is
@@ -541,3 +542,66 @@ controls reject an unanchored entry and an unexplained internal gap;
 both possible primary voice roles and source observation orders are
 covered by semantic tests. No real-score accuracy or PlayScore 2 parity
 is established by this matrix.
+
+## Independent directed beam chains in simultaneous voices
+
+The existing monophonic beam validator can now accept a proposed chain
+of specific independently supported stems. Candidate single-head stems
+are grouped by direction only for the local connectivity search; nearby
+heads in the opposite direction do not belong to a beam by proximity.
+Each adjacent pair must have continuous, thick primary beam ink, with
+independent tests for secondary links or hooks and a separating gap.
+A failed link breaks the chain, and the complete chain must revalidate.
+Tie-breaking between equally supported band offsets prefers the nominal
+centre of the beam family rather than its outermost tested offset.
+
+Each accepted beam member keeps its own duration, source coordinates, and
+beam-group identity. The decoder requires consecutive members of a
+physically validated group to remain in the same voice and to advance its
+exact cursor without an internal gap. Voices themselves remain inferred:
+direction is a bounded prior, not a hard voice label. Chord heads are not
+treated as independent beamed notes. Support geometry is retained on the
+group, not counted as independent evidence at every member.
+
+For those measures, an all-evidence rhythmic prefix search can reject
+split/merge configurations that cannot assign every observed event.
+Infeasible prefixes are pruned only after an untruncated search; a complete
+all-evidence path is preferred to dropping the observed notation.
+When no such full-coverage path is found, the existing bounded
+unresolved/partial-voice search is available. Search truncation is
+reported rather than silently interpreted as certainty. This avoids
+enumerating all 256 split/merge combinations for eight displaced
+simultaneous pairs. It is not a general unbounded parser.
+
+At larger raster sizes, the narrow space between double beams can mimic
+a hollow notehead. A weak candidate without an enclosed hole can be
+explained by an already validated beam only if its apparent stem agrees
+with that group's stem position and all ink inside the candidate box
+lies within that group's support geometry. The original candidate and
+explaining group are retained in `explained_artifacts`; unexplained
+ink or stronger ring evidence is not discarded.
+
+The supported experiment covers same-staff one/two beam groups, including
+mixed eighth and sixteenth durations, overlapping an independent
+quarter/half-note or beamed voice. Beamed chords, isolated flags in this
+polyphonic adapter, beam-over-rest groups, three-beam groups, cross-staff
+beams, opposing-direction stems within the same beam, and arbitrary
+crowded notation remain outside the supported grammar.
+
+Reproduce the original generated development matrix:
+
+```sh
+PYTHONPATH=src:tests python tests/evaluate_parallel_beams.py
+```
+
+The matrix varies scale, horizontal displacement, placement of the fast
+voice and rhythm in both voices. These original geometric exercises
+share fixture construction with the regression tests; they are not a
+held-out real-score or commercial converter benchmark.
+
+Result: 72 generated measures, 936/936 exact voice/onset/duration/staff-step
+events, zero extra events and 72 complete candidates. Twenty-four weak
+non-enclosed ring proposals were explained by verified beam ink; their
+original evidence remains available. Negative controls reject broken
+links, voice switching within a beam group and time gaps between members.
+No real-score or commercial converter accuracy is established.
