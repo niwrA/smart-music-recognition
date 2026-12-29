@@ -755,3 +755,58 @@ two-voice measures, 936/936 exact events and 1,584/1,584 semantic head
 memberships in exact event matches, zero extra events, and 72 complete
 candidates. All three scales, both voice directions and all three relative
 x offsets passed in the full-measure fixtures.
+
+## Cross-staff primary beams: one voice, two pitch coordinate systems
+
+The first cross-staff reader accepts a supplied adjacent pair of
+comparable-scale staves, a common measure interval and capacity. The
+ordinary staff-specific filled-head detector is still used within each
+staff's own five lines; their pitch coordinates are retained as
+`Head(staff, step)`. Ledger-line ownership is not solved here.
+
+A separate inward-stem search uses the observed inter-staff space as
+the expected endpoint region. It requires a continuous stroke attached
+on the conventional side of a head, a unique narrow stroke column
+group, a bounded length, and no competing outward stem. This avoids
+assuming that a short cross-staff stem must occupy the normal
+3.85-space stem-search window. The usual detector remains unchanged.
+
+Adjacent stem tips are corrected towards the centre of a beam depending
+on their opposing directions. Each link independently needs a thick,
+continuous ink band in the gap and limited slope. Strong secondary-band
+evidence on either side is rejected rather than silently interpreted
+as an eighth note. Each retained chain must involve both staves and
+keeps its original member coordinates, observed link coverage and
+support boxes. The one-voice decoder assigns exact consecutive
+rhythmic positions without treating a change of staff as a change of
+voice. The whole pair, including the gap, is checked for residual ink;
+missing or unrelated events cannot be repaired with invented rests.
+
+The connected grand-staff reader retains these candidates separately
+for matching confirmed barlines, supported explicit 4/4 headers and
+gap ink. It does not replace the independently unresolved staff reads
+or promote the entire grand staff to a clean score. Scope is limited
+to measures consisting of cross-staff eighth groups, with inner-region
+filled heads and stems reaching the gap. It does not yet support
+independent accompaniment, mixed primary/secondary cross-staff beams,
+cross-staff chords, ledger lines in the gap, flags, ties, accidentals
+or general staff/voice/hand assignment.
+
+Reproduce the original generated development matrix:
+
+```sh
+PYTHONPATH=src:tests python tests/evaluate_cross_staff.py
+```
+
+Tests vary spacing, staff gap, the ordering of staff membership,
+modestly sloped beams and inner pitch steps. Exact event comparison
+checks voice, onset, duration, staff and staff step. Negative controls
+check orphan stems, unsupported double beams, unrelated ink, a
+same-staff chain and incorrect capacity. A separate integrated test
+supplies no measure boundaries and checks the automatically detected
+header and barline pairing. These geometric exercises do not measure
+real-score or PlayScore 2 parity.
+
+Final matrix: 72 generated measures, 576/576 exact voice/onset/duration/
+staff/step events, zero extra events, 144 independently linked cross-staff
+groups and 72 complete candidates.

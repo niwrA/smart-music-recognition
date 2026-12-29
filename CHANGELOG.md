@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Inward cross-staff stem evidence and continuous primary-beam groups; exact single-voice rhythmic decoding preserves staff-relative pitch. Retain the cross-staff reading separately on connected paired measure intervals.
 - Displaced-second filled chords: conventional and opposite-side head attachment, alternating consecutive steps, context-gated weak-head recovery and independent beam membership.
 - Direction-specific shared-head stem graph nodes: one or both voices can participate in separate beam chains with independent rhythmic durations and preserved shared physical evidence.
 - Physically separate shared-stem chord geometry from duration; beamed chord nodes and simultaneous independent chord stacks, plus isolated shared heads with two opposing independently verified unflagged stems.

@@ -2,18 +2,20 @@
 
 A shared x-coordinate is not an onset or voice assignment. Monophonic
 candidates and independent chord/parallel recovery traces remain distinct.
-Cross-staff notation is not decoded. Continuation requires an explicitly
+Bounded cross-staff beam candidates are retained separately. Continuation requires an explicitly
 established logical-staff scope.
 """
 from dataclasses import dataclass
 from fractions import Fraction
-from .vision import _ink, barline_candidates, Staff
+from .vision import _ink, _runs, barline_candidates, Staff
 from .layout import analyze_page
 from .pitch_context import HeaderContext, read_header_context
 from .measure_reader import MeasureRead, read_measure
 from .chords import ChordCandidate, chord_candidates
 from .chord_measure import ChordMeasureRead, read_chord_measure
 from .voice_assignment import VoiceAssignmentRead, read_parallel_measure
+from .cross_staff import CrossStaffRead, read_cross_staff_measure
+import numpy as np
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,11 @@ class SharedBoundary:
 
 
 @dataclass(frozen=True)
+class CrossStaffMeasure:
+    interval: tuple[int,int]
+    reading: CrossStaffRead
+
+@dataclass(frozen=True)
 class GrandStaffRead:
     status: str
     upper: StaffRead
@@ -58,6 +65,7 @@ class GrandStaffRead:
     shared_boundaries: tuple[SharedBoundary,...]
     unmatched_upper: tuple[int,...]
     unmatched_lower: tuple[int,...]
+    cross_staff_readings: tuple[CrossStaffMeasure,...] = ()
 
 
 def _boundaries(image,staff,start,corroborated=()):
@@ -173,4 +181,21 @@ def read_grand_staff(image,upper:Staff,lower:Staff)->GrandStaffRead:
     status=("paired-monophonic-candidate" if connected and headers_match and shared and
             not unmatched and not missing and all(b.connector_coverage>=.84 for b in shared) and
             u.status==l.status=="complete-staff-candidate" else "unresolved-grand-staff")
-    return GrandStaffRead(status,u,l,tuple(shared),tuple(unmatched),missing)
+    cross=[]
+    if connected and headers_match and u.header.meter is not None and l.header.meter is not None and u.header.meter.kind==l.header.meter.kind=="meter-4/4":
+        for boundary in confirmed:
+            us=[m for m in u.measures if m.end_boundary.x==boundary.upper]
+            ls=[m for m in l.measures if m.end_boundary.x==boundary.lower]
+            if len(us)!=1 or len(ls)!=1:continue
+            um,lm=us[0],ls[0]
+            if all(m.reading is not None and m.reading.status=="complete-candidate" for m in (um,lm)):continue
+            if any(abs(a-b)>.55*s for a,b in zip(um.interval,lm.interval)):continue
+            # Include both event starts; do not silently drop ink between
+            # slightly displaced headers. Avoid cutting into either bar.
+            a=min(um.interval[0],lm.interval[0]);z=min(um.interval[1],lm.interval[1])
+            if not max(upper.left,lower.left)<=a<z<=min(upper.right,lower.right)+1:continue
+            gap=ink[round(y0+.3*s):round(y1-.3*s),a:z]
+            if not any(len(run)>=.8*s for row in gap for run in _runs(np.flatnonzero(row))):continue
+            r=read_cross_staff_measure(image,upper,lower,a,z,Fraction(8))
+            if r.groups:cross.append(CrossStaffMeasure((a,z),r))
+    return GrandStaffRead(status,u,l,tuple(shared),tuple(unmatched),missing,tuple(cross))
