@@ -1,8 +1,9 @@
 """Experimental explicit-header staff reading and grand-staff boundary evidence.
 
-A shared x-coordinate is not an onset or voice assignment. Only independently
-read monophonic staff candidates are returned; chords and cross-staff notation
-are not decoded here. Continuation requires an explicitly established logical-staff scope.
+A shared x-coordinate is not an onset or voice assignment. Monophonic
+candidates and independent chord/parallel recovery traces remain distinct.
+Cross-staff notation is not decoded. Continuation requires an explicitly
+established logical-staff scope.
 """
 from dataclasses import dataclass
 from fractions import Fraction
@@ -12,6 +13,7 @@ from .pitch_context import HeaderContext, read_header_context
 from .measure_reader import MeasureRead, read_measure
 from .chords import ChordCandidate, chord_candidates
 from .chord_measure import ChordMeasureRead, read_chord_measure
+from .voice_assignment import VoiceAssignmentRead, read_parallel_measure
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,7 @@ class StaffMeasure:
     reading: MeasureRead | None
     chords: tuple[ChordCandidate,...] = ()
     chord_reading: ChordMeasureRead | None = None
+    parallel_reading: VoiceAssignmentRead | None = None
 
 
 @dataclass(frozen=True)
@@ -128,7 +131,10 @@ def _read_staff(image,staff,header,corroborated=()):
         # are successive events or claiming a polyphonic decode.
         chords=chord_candidates(image,staff,a,z) if reading is not None and reading.status!="complete-candidate" else ()
         chord_reading=read_chord_measure(image,staff,a,z,cap,reading,chords) if chords else None
-        measures.append(StaffMeasure((a,z),b,reading,chords,chord_reading))
+        parallel=None
+        if reading is not None and reading.status!="complete-candidate" and (chord_reading is None or chord_reading.status!="complete-candidate"):
+            parallel=read_parallel_measure(image,staff,a,z,cap)
+        measures.append(StaffMeasure((a,z),b,reading,chords,chord_reading,parallel))
         a=b.right
     tail=(a,staff.right+1) if not barriers or staff.right-barriers[-1].x>.55*staff.spacing else None
     status="complete-staff-candidate" if (measures and tail is None and

@@ -447,3 +447,48 @@ or deleted events. This tests semantic constraints and adapters, not
 real-score visual recognition or automatic voice assignment. All music-like
 fixtures are original notation exercises. No private source score data
 or source-specific references are included.
+
+
+## Two-voice onset grouping from notation
+
+`voice_assignment.py` proposes independently stem-supported filled and hollow
+heads, and shared-stem quarter chords. The initial grammar is limited to
+unflagged quarter/half notes and quarter chords. The image must contain
+opposing stems within .75 staff spaces before attempting two cursors.
+The conventional upward-stem/upper-voice association is a bounded utility
+prior, not an eligibility rule. Both voice assignments are evaluated.
+Head/ring evidence and continuous stem support remain independently
+inspectable; unexplained foreground ink blocks a clean result.
+
+Distinct x-positions within .75 staff spaces generate competing merged and
+separate onset columns (at most 32 layouts); an exact same-x group is a
+candidate column, not proof of simultaneity. Exact rational voice cursors
+determine feasible onsets, not proportional horizontal spacing. Competing
+groupings and search truncation remain visible. There is no inferred rest
+or automatic padding. The current model assumes exactly two full voices
+with supplied equal capacities; it does not yet support partial voices,
+rests, independent flags/beams, overlapping/unison heads, cross-staff notes
+or arbitrary crowded scores. Stem direction is not a general voice identity
+classifier. The staff reader triggers this additional recovery only when
+the monophonic and isolated-chord readings fail and preserves the original
+unresolved status alongside the parallel candidate. No MusicXML export is
+implied.
+
+Reproduce the original generated visual stress matrix:
+
+```sh
+PYTHONPATH=src:tests python tests/evaluate_voice_assignment.py
+```
+
+The matrix varies scale, horizontal displacement, pitch positions and
+which voice has half notes. This is a geometric development benchmark
+sharing fixture construction with the regression tests, not a held-out
+font, scan, real-score or commercial converter comparison.
+
+Result: 54 generated measures, 324/324 exact events (voice, onset,
+duration and staff step), all 54 complete candidates, no failures or extra
+events. The test matrix has only isolated quarter and half notes. The
+decoder also accepts shared-stem quarter chord hypotheses, but the
+matrix does not establish their visual recognition accuracy. The
+negative controls in the regression suite retain unexplained ink and
+abstain when no second voice is supported.

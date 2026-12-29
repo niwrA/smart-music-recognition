@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Experimental image-derived two-voice hypotheses: limited onset split/merge search, soft stem-direction priors, independent stem/ring evidence and residual-ink guards; recovery retained alongside unresolved staff measures.
 - Chord-aware bounded multi-voice rhythmic decoder; independent voice timelines, exact onset columns, explicit unresolved paths and isolated-chord measure recovery. Original 494-event semantic benchmark.
 - Scoped continuation header candidates with meter provenance and conservative signature checks; shared-stem quarter chord hypotheses and unresolved-measure evidence retention.
 - Explicit-4/4 staff reader, barline candidate intervals, connected grand-staff boundary corroboration, original 352-event stress benchmark and chord/overlapping-voice negative controls.
