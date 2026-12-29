@@ -68,3 +68,35 @@ class PitchContextTests(unittest.TestCase):
         self.assertEqual(r.status,"candidate",r)
         self.assertEqual(r.key.candidates[0].fifths,2)
         self.assertEqual(r.meter.kind,"meter-4/4")
+
+class EngravedFlatTests(unittest.TestCase):
+    @staticmethod
+    def close_flats(s,steps):
+        # Original parametric thin stems and asymmetric thick curved bowls.
+        im=Image.new("L",(20*s,12*s),255);d=ImageDraw.Draw(im);top=4*s
+        for i in range(5):d.line((2*s,top+i*s,18*s,top+i*s),fill=0,width=max(1,round(.08*s)))
+        for i,k in enumerate(steps):
+            x=(5+1.02*i)*s;y=top+k*s/2
+            def coords(pts):return [(round(x+a*s),round(y+b*s)) for a,b in pts]
+            d.line(coords([(0,-1.7),(0,.75)]),fill=0,width=max(1,round(.12*s)))
+            d.polygon(coords([(0,-.24),(.22,-.54),(.61,-.58),(.82,-.38),(.82,-.05),(.64,.26),(.31,.56),(0,.75),(0,.53),(.34,.24),(.45,-.04),(.38,-.29),(.17,-.28),(0,-.07)]),fill=0)
+        return im
+
+    def test_close_flats_consumed_in_order(self):
+        for s in (16,20,24):
+            im=self.close_flats(s,(4,1,5));st=detect_staffs(im)[0]
+            r=read_key_signature(im,st,4*s,9*s,"treble-clef")
+            self.assertEqual(r.status,"candidate",r)
+            self.assertEqual(r.candidates[0].fifths,-3)
+            self.assertEqual(r.candidates[0].steps,(4,1,5))
+            self.assertEqual(len(r.candidates[0].marks),3)
+
+    def test_extra_ink_and_wrong_order_not_a_signature(self):
+        s=20
+        for steps in ((1,4,5),(4,1,4)):
+            im=self.close_flats(s,steps);st=detect_staffs(im)[0]
+            self.assertNotEqual(read_key_signature(im,st,4*s,9*s,"treble-clef").status,"candidate")
+        im=self.close_flats(s,(4,1,5));d=ImageDraw.Draw(im)
+        d.rectangle((round(8.5*s),round(4.5*s),round(8.8*s),round(7.5*s)),fill=0)
+        st=detect_staffs(im)[0]
+        self.assertNotEqual(read_key_signature(im,st,4*s,10*s,"treble-clef").status,"candidate")

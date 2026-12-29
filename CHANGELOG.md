@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Ordered flat-signature geometry for close engraved flats; rest/hollow-first continuation anchors and independently scoped grand-staff continuation. Context propagation across unread systems remains conservative.
 - Independent outward-stem quarter/half-note accompaniment alongside a cross-staff beam voice: separate source evidence, exact rhythmic cursors and bounded onset grouping.
 - Cross-staff mixed eighth/sixteenth chains with independently supported primary and secondary full links on either side, consistent beam paths and exact per-stem duration.
 - Polyphonic MusicXML comparison with explicit alignment/voice mapping, exact event and note memberships, and independent real-score validation protocol.

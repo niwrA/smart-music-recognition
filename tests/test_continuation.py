@@ -57,3 +57,33 @@ class ContinuationTests(unittest.TestCase):
         self.assertEqual(h.key.status,"non-key-prefix-candidate")
         self.assertTrue(h.key.unexplained_groups)
         self.assertLess(h.event_start,h.key.unexplained_groups[0][0])
+
+    def test_rest_only_opening_can_inherit_meter(self):
+        from smart_music_recognition.continuation import read_continuation_header,ContinuationContext
+        from smart_music_recognition.opening import locate_opening
+        s=16;im,_,bars=exercise(3,s,"treble",1,meter=False)
+        d=ImageDraw.Draw(im);left=3*s;top=4*s;start=left+8*s
+        d.rectangle((start,0,bars[0]-1,im.height-1),fill=255)
+        for k in range(5):d.line((start,top+k*s,bars[0]-1,top+k*s),fill=0,width=1)
+        x=left+16*s
+        # The rest hangs immediately below the second line.
+        d.rectangle((round(x-.55*s),top+s+1,round(x+.55*s),top+s+round(.42*s)),fill=0)
+        st=detect_staffs(im)[0];self.assertIsNone(locate_opening(im,st).first_filled_head)
+        c=ContinuationContext("A",InheritedMeter("meter-4/4","source"),0)
+        h=read_continuation_header(im,st,c,scope="A")
+        self.assertEqual(h.status,"continuation-candidate",h)
+        self.assertLess(h.event_start,x-s)
+        r=read_staff(im,st,context=c,scope="A")
+        self.assertEqual(len(r.measures),1)
+        self.assertEqual(r.measures[0].reading.decoding.strongest.events[0].hypothesis.kind,"rest")
+
+    def test_hollow_first_note_not_lost_before_later_heads(self):
+        from smart_music_recognition.continuation import read_continuation_header,ContinuationContext
+        from smart_music_recognition.opening import locate_opening
+        s=16;im,truth,_=exercise(14,s,"bass",1,meter=False,rhythm_offset=1)
+        st=detect_staffs(im)[0];c=ContinuationContext("A",InheritedMeter("meter-4/4","source"),0)
+        h=read_continuation_header(im,st,c,scope="A")
+        self.assertEqual(h.status,"continuation-candidate",h)
+        self.assertLess(h.event_start,12*s)
+        r=read_staff(im,st,context=c,scope="A")
+        self.assertTrue(all(c.exact_measure for c in comparison(r,truth)))

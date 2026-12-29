@@ -151,11 +151,20 @@ def _read_staff(image,staff,header,corroborated=()):
     return StaffRead(status,header,bounds,tuple(measures),tail)
 
 
-def read_grand_staff(image,upper:Staff,lower:Staff)->GrandStaffRead:
-    """Check a connected pair with independently supported matching boundaries."""
+def read_grand_staff(image,upper:Staff,lower:Staff,*,upper_context=None,lower_context=None,
+                     upper_scope=None,lower_scope=None)->GrandStaffRead:
+    """Check a connected pair, optionally with separate scoped continuation contexts.
+
+    Context supplied for one staff is never automatically applied to the other.
+    The caller must establish each logical staff identity independently.
+    """
     if upper.lines_y[-1]>=lower.lines_y[0]:raise ValueError("ordered distinct staves required")
     layout=analyze_page(image,staffs=(upper,lower))
-    uh,lh=read_header_context(image,upper),read_header_context(image,lower)
+    from .continuation import read_continuation_header
+    uh=(read_continuation_header(image,upper,upper_context,scope=upper_scope)
+        if upper_context is not None else read_header_context(image,upper))
+    lh=(read_continuation_header(image,lower,lower_context,scope=lower_scope)
+        if lower_context is not None else read_header_context(image,lower))
     ink=_ink(image);s=(upper.spacing+lower.spacing)/2
     ub=_boundaries(image,upper,uh.event_start) if uh.event_start is not None else ()
     lb=_boundaries(image,lower,lh.event_start) if lh.event_start is not None else ()

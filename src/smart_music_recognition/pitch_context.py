@@ -78,6 +78,76 @@ def state_pitches(state,clef,key=None):
                  if e.hypothesis.kind=="note" else None for e in state.events)
 
 
+def _ordered_flat_geometry(local,valid,start,y0,staff,clef):
+    """Alternative evidence channel for narrow or touching engraved flats.
+
+    Consume the complete observed prefix from left to right. A long single
+    stem at the expected diatonic step and a right-hand bowl are separately
+    necessary; nothing is removed merely because the previous key predicts it.
+    Adjacent glyphs may touch in x projection but may not share ink.
+    """
+    s=staff.spacing
+    yy=np.arange(len(local))+y0
+    results=[];nodes=0;truncated=False
+    def visit(left,marks,steps):
+        nonlocal nodes,truncated
+        nodes+=1
+        if nodes>512 or len(results)>32:
+            truncated=True;return
+        remaining=np.flatnonzero(local[:,left:].any(0))
+        if not len(remaining):
+            if marks:results.append(KeySignature(-len(marks),tuple(marks),tuple(steps)))
+            return
+        if len(marks)==7:return
+        a=left+int(remaining[0])
+        if marks and a-left>1.3*s:return
+        positions=[k for k in range(-1,10) if staff_pitch(clef,k).letter==FLATS[len(marks)]]
+        for k in positions:
+            cy=staff.lines_y[0]+k*s/2
+            upper=(yy>=cy-1.25*s)&(yy<=cy-.65*s)
+            lower=(yy>=cy-.55*s)&(yy<=cy+.48*s)
+            above=(yy<cy-.65*s)
+            outside=(yy<cy-2.0*s)|(yy>cy+1.05*s)
+            if upper.sum()<4 or lower.sum()<4:continue
+            for b in range(a+max(4,round(.58*s)),min(local.shape[1],a+round(1.20*s))+1):
+                g=local[:,a:b];v=valid[:,a:b]
+                if not g[:,-1].any() or g[outside].any():continue
+                # A continuous left vertical, including across masked rows.
+                top_support=(g[upper].sum(0)/np.maximum(1,v[upper].sum(0)))
+                stem=np.flatnonzero(top_support>=.80)
+                if not len(stem) or stem[0]>1 or stem[-1]>=.34*s or len(stem)>.30*s:continue
+                if len(stem)>1 and np.any(np.diff(stem)>1):continue
+                edge=int(stem[-1])+1
+                if b-a-edge<.35*s:continue
+                stemcol=int(stem[0])
+                # Meter digits, naturals and sharps have a second upper
+                # limb/crossbar. A flat's right bowl is confined near pitch.
+                upper_right=int(g[above,edge:].sum())
+                if upper_right>max(1,round(.035*s*s)):continue
+                lower_rows=np.flatnonzero(v[lower,stemcol])
+                if not len(lower_rows) or g[lower,stemcol].sum()/max(1,v[lower,stemcol].sum())<.65:continue
+                ys,xs=np.where(g)
+                t,z=yy[ys.min()],yy[ys.max()]
+                if not cy-1.95*s<=t<=cy-1.1*s or not cy+.36*s<=z<=cy+.98*s:continue
+                bowl=g[lower,edge:]
+                if bowl.sum()<max(5,.12*s*s) or not bowl[:,-1].any():continue
+                # Require the bowl to taper towards the bottom of the stem.
+                bottom=(yy>=cy+.53*s)
+                if g[bottom,edge+max(1,round(.22*s)):].sum()>max(1,.035*s*s):continue
+                # Don't take a narrow fragment of a wider glyph: the next
+                # consumed glyph must itself be a valid expected flat.
+                box=(start+a,int(t),start+b,int(z)+1)
+                m=Mark("accidental.flat",box,.88,start+a,"stem-bowl",None,"ordered-geometry")
+                visit(b,marks+[m],steps+[k])
+    visit(0,[],[])
+    # Multiple equivalent pixel partitions are not conflicting semantics.
+    if truncated:return ()
+    by={}
+    for q in results:
+        by.setdefault((q.fifths,q.steps),q)
+    return tuple(by.values())
+
+
 def read_key_signature(image,staff,start,end,clef):
     if clef not in TOP or not staff.left<=start<end<=staff.right+1:
         raise ValueError("invalid confirmed header interval or clef")
@@ -101,7 +171,9 @@ def read_key_signature(image,staff,start,end,clef):
         boxes.append((start+l,y0+int(ys.min()),start+b,y0+int(ys.max())+1))
     candidates=[];all_evidence=[]
     if not 1<=len(groups)<=7 or any(not .18*s<=b-l<=1.55*s for l,b in groups):
-        return KeyRead("unresolved",(),tuple(boxes),())
+        geometric=_ordered_flat_geometry(local,valid,start,y0,staff,clef)
+        if len(geometric)==1:return KeyRead("candidate",geometric,(),geometric[0].marks)
+        return KeyRead("ambiguous" if geometric else "unresolved",geometric,tuple(boxes),())
     # Evaluate both complete ordered signature hypotheses, not isolated
     # shape labels. A staff pitch class must be correct for each position.
     for sign,order in ((1,SHARPS),(-1,FLATS)):
@@ -137,6 +209,8 @@ def read_key_signature(image,staff,start,end,clef):
             if len(found)!=1:ok=False;break
             m,k=found[0];marks.append(m);steps.append(k)
         if ok:candidates.append(KeySignature(sign*len(marks),tuple(marks),tuple(steps)))
+    if not candidates:
+        candidates.extend(_ordered_flat_geometry(local,valid,start,y0,staff,clef))
     status="candidate" if len(candidates)==1 else "ambiguous" if candidates else "unresolved"
     return KeyRead(status,tuple(candidates),() if len(candidates)==1 else tuple(boxes),tuple(all_evidence))
 

@@ -55,9 +55,9 @@ def exercise(seed=0,s=12,clef="treble",measures=4,*,chord=False,meter=True,rhyth
     d.rectangle((bars[-1]+1,0,im.width-1,im.height-1),fill=255)
     return im,truth,bars
 
-def grand(seed=0,s=12,measures=4,*,connected=True,chord=False,mismatch=False,polyphonic=False,independent_rhythm=False):
-    a,at,bars=exercise(seed,s,"treble",measures,chord=chord)
-    b,bt,lowerbars=exercise(seed+7919,s,"bass",measures,rhythm_offset=1 if independent_rhythm else 0)
+def grand(seed=0,s=12,measures=4,*,connected=True,chord=False,mismatch=False,polyphonic=False,independent_rhythm=False,meter=True):
+    a,at,bars=exercise(seed,s,"treble",measures,chord=chord,meter=meter)
+    b,bt,lowerbars=exercise(seed+7919,s,"bass",measures,rhythm_offset=1 if independent_rhythm else 0,meter=meter)
     offset=14*s
     im=Image.new("L",(a.width,a.height+offset),255);im.paste(a,(0,0));im.paste(b,(0,offset))
     d=ImageDraw.Draw(im)
@@ -133,3 +133,19 @@ class StaffReaderTests(unittest.TestCase):
         self.assertEqual(r.status,"paired-monophonic-candidate")
         self.assertNotEqual(len(t[0][0]),len(t[1][0]))
         self.assertTrue(all(c.exact_measure for s,truth in zip((r.upper,r.lower),t) for c in comparison(s,truth)))
+
+    def test_scoped_grand_staff_continuation(self):
+        from smart_music_recognition.continuation import context_from_header
+        im,_,_=grand(seed=8,measures=2)
+        r=read_grand_staff(im,*detect_staffs(im))
+        u=context_from_header(r.upper.header,scope="upper",source="system-1")
+        l=context_from_header(r.lower.header,scope="lower",source="system-1")
+        im,truth,_=grand(seed=10,measures=2,meter=False)
+        r=read_grand_staff(im,*detect_staffs(im),upper_context=u,lower_context=l,
+                           upper_scope="upper",lower_scope="lower")
+        self.assertEqual(r.status,"paired-monophonic-candidate")
+        self.assertTrue(all(c.exact_measure for st,t in zip((r.upper,r.lower),truth) for c in comparison(st,t)))
+        wrong=read_grand_staff(im,*detect_staffs(im),upper_context=u,lower_context=u,
+                               upper_scope="upper",lower_scope="lower")
+        self.assertEqual(wrong.lower.status,"unresolved-header")
+        self.assertEqual(wrong.status,"unresolved-grand-staff")
