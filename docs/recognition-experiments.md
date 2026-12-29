@@ -848,3 +848,47 @@ and same-duration chord members, preserving separate voice and staff.
 Compare exact full events, unmatched events, exact note memberships,
 voice-agnostic matches and unknown-pitch events. Source scores and
 manual labels remain private. See the independent validation plan.
+
+## Independent accompaniment alongside cross-staff beams
+
+A second rhythmic voice may remain on one staff while the first moves
+between the staves. The cross-staff reader now independently recognizes
+isolated filled and hollow heads on the outer half of each staff with
+a continuous, unique, unflagged outward stem. A hollow head requires
+independent ring and stem support; competing filled/hollow evidence
+does not determine duration. An outward candidate with a second inward
+stem remains unresolved. Source coordinates and support boxes are
+retained separately from the beam group.
+
+The two local decoded voice roles are cross-staff chain and accompaniment,
+not hand or absolute part identity. A bounded onset search tests nearby
+horizontal positions as co-onset or separate columns. Both voices must
+advance exactly on their own rational cursors and consume the full
+measure without fabricated rests. A missing accompaniment note,
+ambiguous grouping, wrong capacity, unsupported geometry or residual
+ink prevents a clean candidate. No global weakening of ordinary head
+or stem thresholds is introduced.
+
+The scope is deliberately limited to one independent accompaniment
+staff, isolated quarter/half-note durations, outer-half pitch positions
+and a continuous cross-staff beamed voice. Chords, flags, rests,
+accompaniment beams, shared heads between these voices, simultaneous
+accompaniment on both staves, ledger-gap and arbitrary voice ownership
+remain unsupported. The connected grand-staff integration retains this
+candidate beside the independent staff interpretations.
+
+Reproduce the original generated development matrix:
+
+```sh
+PYTHONPATH=src:tests python tests/evaluate_cross_staff_accompaniment.py
+```
+
+The matrix varies scale, accompaniment staff, quarter/half duration,
+horizontal offset and primary/mixed cross-staff beam groups. Separate
+controls test missing notes and residual ink; an integration fixture
+uses automatically detected headers and paired barline boundaries.
+This is not a real-score parity estimate.
+
+Final matrix: 72 generated measures, 936/936 exact events, including
+216/216 accompaniment and 720/720 cross-staff events; zero additional
+events and 72 complete candidates.

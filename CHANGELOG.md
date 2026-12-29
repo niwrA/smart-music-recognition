@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Independent outward-stem quarter/half-note accompaniment alongside a cross-staff beam voice: separate source evidence, exact rhythmic cursors and bounded onset grouping.
 - Cross-staff mixed eighth/sixteenth chains with independently supported primary and secondary full links on either side, consistent beam paths and exact per-stem duration.
 - Polyphonic MusicXML comparison with explicit alignment/voice mapping, exact event and note memberships, and independent real-score validation protocol.
 - Inward cross-staff stem evidence and continuous primary-beam groups; exact single-voice rhythmic decoding preserves staff-relative pitch. Retain the cross-staff reading separately on connected paired measure intervals.

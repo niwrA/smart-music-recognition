@@ -1,4 +1,4 @@
-"""Bounded cross-staff primary/secondary full-beam evidence and one-voice interpretation.
+"""Bounded cross-staff full-beam evidence and independent accompaniment.
 
 A staff is a pitch coordinate system, not a voice identity. Only
 independently detected filled heads and continuous stems ending in the
@@ -9,7 +9,9 @@ from dataclasses import dataclass,replace
 from fractions import Fraction
 import numpy as np
 from .vision import _ink,_runs,filled_head_candidates,Candidate
-from .measure_evidence import stem_evidence
+from .measure_evidence import stem_evidence,FlagEvidence
+from .hollow_heads import hollow_head_candidates,HollowHead
+from .voice_assignment import VisualEvent,onset_layouts
 from .measure_reader import _ink_windows,_residual,Evidence
 from .voice_model import Head,EventHypothesis,EventObservation,OnsetColumn,VoiceResult,decode_voices
 
@@ -39,12 +41,23 @@ class CrossStaffBeam:
     secondary_edges: tuple[str,...] = ()
 
 @dataclass(frozen=True)
+class AccompanimentNote:
+    staff: int
+    head: Candidate
+    stem: FlagEvidence
+    ring: HollowHead | None
+    observation: EventObservation
+    support_boxes: tuple[tuple[int,int,int,int],...]
+
+@dataclass(frozen=True)
 class CrossStaffRead:
     status: str
     groups: tuple[CrossStaffBeam,...]
     columns: tuple[OnsetColumn,...]
     decoding: VoiceResult | None
     image_issues: tuple[tuple[int,int,str],...]
+    accompaniment: tuple[AccompanimentNote,...] = ()
+    alternate_decodings: tuple[VoiceResult,...] = ()
 
 def _inward_stem(ink,h,direction,s,top,bottom,start,end):
     # The inter-staff space supplies an expected endpoint region. Measure
@@ -157,12 +170,75 @@ def _resolve_links(edges,s):
     return best,counts(best)
 
 
+def _accompaniment_notes(image,ink,staff,number,start,end,filled):
+    """Independent outward, isolated quarter/half note evidence.
+
+    Restrict to the outer half of a staff so inward cross-staff strokes
+    are not reinterpreted as accompaniment. No rests, chords or flags.
+    """
+    s=staff.spacing;direction=-1 if number==1 else 1
+    def outer(h):return 0<=h.staff_step_from_top<=3 if number==1 else 5<=h.staff_step_from_top<=8
+    strong=[h for h in filled if outer(h)]
+    # Only look for rings when there is ink in the outer staff region
+    # other than the long staff lines (an empty staff is not a rest).
+    a=round(staff.lines_y[0]-.65*s) if number==1 else round(staff.lines_y[0]+2.0*s)
+    b=round(staff.lines_y[0]+2*s) if number==1 else round(staff.lines_y[-1]+.65*s)
+    a=max(0,a);b=min(len(ink),b)
+    patch=ink[a:b,start:end].copy()
+    for line in staff.lines_y:
+        lo=max(0,round(line-.15*s)-a);hi=min(len(patch),round(line+.15*s)+1-a)
+        if lo<hi:patch[lo:hi]=False
+    rings=[q for q in hollow_head_candidates(image,staff,start,end)
+           if outer(q.candidate) and q.stem_supported] if patch.any() else []
+    def same(h,q):return abs(h.x-q.candidate.x)<=.55*s and h.staff_step_from_top==q.candidate.staff_step_from_top
+    candidates=[(h,None) for h in strong if not any(same(h,q) for q in rings)]
+    candidates.extend((q.candidate,q) for q in rings if not any(same(h,q) for h in strong))
+    result=[]
+    for h,q in candidates:
+        ds=stem_evidence(ink,staff,h,start,end)
+        if len(ds)!=1 or ds[0].direction!=direction or ds[0].flag_columns_fraction>.20:continue
+        d=ds[0];a,b=d.stem_span
+        if a<staff.crop[1] or b>staff.crop[3] or ink[a:b,d.stem_x].mean()<.90:continue
+        headbox=q.box if q else (round(h.x-.8*s),round(h.y-.6*s),round(h.x+.8*s)+1,round(h.y+.6*s)+1)
+        stembox=(round(d.stem_x-.16*s),a,round(d.stem_x+.16*s)+1,b)
+        score=h.match_score if q is None else (q.ring_coverage+q.minimum_arc_coverage)/2
+        obs=EventObservation(f"accompaniment-{number}-{h.x}-{h.y}",h.x,(EventHypothesis(
+            Fraction(4 if q else 2),(Head(number,h.staff_step_from_top),),score,(1,)),))
+        result.append(AccompanimentNote(number,h,d,q,obs,(headbox,stembox)))
+    return result
+
+
+def _decode_accompanied(columns,notes,s,capacity):
+    # Role labels are local to this candidate: 0 = cross-staff chain,
+    # 1 = separately observed outward accompaniment. Not hand identity.
+    cross=[replace(c.observations[0],alternatives=tuple(replace(h,eligible_voices=(0,))
+               for h in c.observations[0].alternatives)) for c in columns]
+    events=[VisualEvent(o,0,(),None) for o in cross]
+    events.extend(VisualEvent(n.observation,n.stem.direction,n.support_boxes,n) for n in notes)
+    caps=(capacity,capacity)
+    if len(events)>32 or any(sum(f.observation.x==e.observation.x for f in events)>2 for e in events):
+        return "unsupported-accompaniment-density",tuple(columns),None,()
+    def feasible(cols):
+        r=decode_voices(cols,caps,require_all=True)
+        return r.search_truncated or not r.strongest.unresolved
+    layouts,truncated=onset_layouts(events,s,limit=32,feasible=feasible)
+    results=[(cols,decode_voices(cols,caps,require_all=True)) for cols in layouts]
+    if not results:return "unresolved-accompaniment-onsets",tuple(columns),None,()
+    results.sort(key=lambda t:(t[1].best_complete is None,-t[1].strongest.utility))
+    cols,r=results[0];others=tuple(q for _,q in results[1:])
+    status=r.status
+    if truncated or any(q.search_truncated for _,q in results):status="candidate-search-truncated"
+    elif any(q.best_complete is not None and q.strongest.events!=r.strongest.events for q in others):
+        status="ambiguous-onset-grouping"
+    return status,cols,r,others
+
+
 def read_cross_staff_measure(image,upper,lower,start,end,capacity):
-    """Candidate for a single voice entirely made of cross-staff eighth/sixteenth groups.
+    """Candidate for cross-staff beamed groups with optional independent accompaniment.
 
     The caller supplies the paired-staff interval and capacity. Full
     coverage of both staff bands and their gap is checked; unrelated
-    voices, ledger heads, chords, and unsupported marks prevent a clean
+    voices beyond the bounded outward accompaniment, ledger heads, chords, and unsupported marks prevent a clean
     result. No new staff identity is inferred.
     """
     if upper.lines_y[-1]>=lower.lines_y[0] or not max(upper.left,lower.left)<=start<end<=min(upper.right,lower.right)+1:
@@ -171,7 +247,7 @@ def read_cross_staff_measure(image,upper,lower,start,end,capacity):
     top,bottom=upper.lines_y[-1],lower.lines_y[0]
     if abs(upper.spacing-lower.spacing)>.12*s or not 2.5*s<=bottom-top<=7.5*s:
         return CrossStaffRead("unsupported-staff-geometry",(),(),None,())
-    nodes=[];issues=[]
+    nodes=[];issues=[];accompaniment=[]
     for number,staff,direction in ((1,upper,1),(2,lower,-1)):
         # Stem evidence can cross the usual mid-gap crop boundary. Head
         # search is still limited to positions within its own staff.
@@ -181,7 +257,13 @@ def read_cross_staff_measure(image,upper,lower,start,end,capacity):
         bounded=replace(staff,left=start,right=end-1)
         heads=[h for h in filled_head_candidates(image,bounded,min_match=.80)
                if 0<=h.staff_step_from_top<=8]
+        local_notes=_accompaniment_notes(image,ink,staff,number,start,end,heads)
+        accompaniment.extend(local_notes)
+        for n in local_notes:
+            if _inward_stem(ink,n.head,direction,s,top,bottom,start,end) is not None:
+                issues.append((n.head.x,n.head.x+1,"competing-inward-and-outward-stem"))
         for h in heads:
+            if any(h==n.head for n in local_notes):continue
             ds=stem_evidence(ink,expanded,h,start,end)
             chosen=_inward_stem(ink,h,direction,s,top,bottom,start,end)
             if chosen is not None and not any(d.direction!=direction for d in ds):
@@ -222,6 +304,9 @@ def read_cross_staff_measure(image,upper,lower,start,end,capacity):
             o=EventObservation(f"cross-{n.staff}-{h.x}-{h.y}",h.x,(EventHypothesis(
                 Fraction(1,2**(count-1)),(Head(n.staff,h.staff_step_from_top),),min(h.match_score,*g.coverage)),),gid)
             columns.append(OnsetColumn(o.x,(o,)))
+    for n in accompaniment:support.extend(n.support_boxes)
+    if len({n.staff for n in accompaniment})>1:
+        issues.append((start,end,"unsupported-multi-staff-accompaniment"))
     # Check the entire pair including the gap. A validated beam cannot
     # hide separate symbols or unsupported residual ink elsewhere.
     y0=max(upper.crop[1],round(upper.lines_y[0]-3.5*s));y1=min(lower.crop[3],round(lower.lines_y[-1]+3.5*s)+1)
@@ -239,6 +324,9 @@ def read_cross_staff_measure(image,upper,lower,start,end,capacity):
     if any(b.x<=a.x for a,b in zip(columns,columns[1:])) or len(columns)>32:
         issues.append((start,end,"unsupported-cross-staff-density"))
         return CrossStaffRead("unresolved-image-evidence",tuple(groups),tuple(columns),None,tuple(issues))
-    decoding=decode_voices(columns,(capacity,),require_all=True)
-    return CrossStaffRead("unresolved-image-evidence" if issues else decoding.status,
-                          tuple(groups),tuple(columns),decoding,tuple(issues))
+    if accompaniment:
+        status,columns,decoding,others=_decode_accompanied(columns,accompaniment,s,capacity)
+    else:
+        decoding=decode_voices(columns,(capacity,),require_all=True);status=decoding.status;others=()
+    return CrossStaffRead("unresolved-image-evidence" if issues else status,
+                          tuple(groups),tuple(columns),decoding,tuple(issues),tuple(accompaniment),others)
