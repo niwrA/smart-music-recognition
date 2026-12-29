@@ -6,7 +6,7 @@ templates, musical passages or a claim that every type has a detector.
 from dataclasses import dataclass
 from types import MappingProxyType
 
-DICTIONARY_VERSION = "1.5"
+DICTIONARY_VERSION = "1.6"
 
 
 @dataclass(frozen=True)
@@ -44,7 +44,7 @@ DEFINITIONS = (
     _symbol("rest.sixteenth","rest","silent-duration","Two hooks and descending diagonal stem",("event",),"short-rest-hypothesis"),
     _symbol("rest.thirty_second","rest","silent-duration","Three hooks and descending diagonal stem",("event",)),
     _symbol("rest.multimeasure","rest","silent-duration","Horizontal block/bar with count text",("measure",)),
-    _symbol("accidental.sharp","accidental","pitch-modifier","Two near-vertical and two crossing strokes",("key-signature","before-notehead"),"isolated-note-mark-hypothesis"),
+    _symbol("accidental.sharp","accidental","pitch-modifier","Two near-vertical and two crossing strokes",("key-signature","before-notehead"),"parametric-sharp-family-hypothesis","reviewed-fit-refinement"),
     _symbol("accidental.flat","accidental","pitch-modifier","Tall upright and rounded lower lobe",("key-signature","before-notehead"),"isolated-note-mark-hypothesis"),
     _symbol("accidental.natural","accidental","pitch-modifier","Two offset uprights joined by short strokes",("key-signature","before-notehead"),"isolated-note-mark-hypothesis"),
     _symbol("accidental.double_sharp","accidental","pitch-modifier","Cross-shaped glyph with widened ends",("before-notehead",)),

@@ -75,3 +75,17 @@ class MarkTests(unittest.TestCase):
         st=detect_staffs(im)[0];r=read_measure(im,st,st.left,st.right+1,2)
         self.assertEqual(r.status,"complete-candidate")
         self.assertEqual(r.decoding.best_complete.events[0].hypothesis.articulations,("staccato","tenuto"))
+
+    def test_tall_heavy_sharp_variant(self):
+        for s in (12,16,24):
+            im=mixed(("quarter-note",),s);d=ImageDraw.Draw(im);x=round(4.6*s);y=round(8.5*s)
+            def line(pts,w):
+                d.line([(round(x+a*s),round(y+b*s)) for a,b in pts],fill=0,
+                       width=max(1,round(w*s)),joint="curve")
+            line([(-.24,-1.23),(-.24,1.39)],.11)
+            line([(.24,-1.37),(.24,1.23)],.11)
+            for cy in (-.48,.48):line([(-.52,cy+.18),(.52,cy-.18)],.31)
+            st=detect_staffs(im)[0];r=read_measure(im,st,st.left,st.right+1,2)
+            self.assertEqual(r.status,"complete-candidate",r)
+            self.assertEqual(r.decoding.best_complete.events[0].effective_accidental,"sharp")
+            self.assertTrue(any(m.model.startswith("engraved") for q in r.steps for m in q.marks if m.symbol=="accidental.sharp"))

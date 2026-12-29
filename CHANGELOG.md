@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Three parametric sharp families with independent stroke geometry, optional reviewed-fit consensus and bounded later-region refinement; dictionary 1.6.
 - Mixed primary/secondary beam links and hooks, per-head durations, bounded arc and triplet hypotheses, overlapping mark neighborhoods with ownership guards, ordered key-signature/4/4 header candidates and explicit pitch mapping. Add an aligned MusicXML event comparator; dictionary 1.5.
 - Bidirectional stem/flag hypotheses, uniform full-beam groups (one/two), isolated-note articulation, augmentation dot and accidental marks. Provisional search ordering experience and dictionary 1.4; source evidence and unresolved competitors retained.
 - Sequential isolated-event measure reader: rhythm-feasible search ordering, joined visual evidence, unknown-region/envelope guards and rational-duration backtracking. All detector families still run; no complete score decoding claimed.

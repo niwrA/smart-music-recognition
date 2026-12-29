@@ -13,7 +13,7 @@ manifest or imply a complete PDF-to-MusicXML conversion.
   agreeing filled-head examples, then freeze the training region. The
   adaptive result supplements the generic detector. Ambiguous consensus
   abstains; no self-training from later inference.
-- `symbol_dictionary.py` defines a vocabulary (version 1.5, 43 symbol
+- `symbol_dictionary.py` defines a vocabulary (version 1.6, 43 symbol
   types) and actual detector maturity. `recognition_profile.py` keeps
   typed, source-region evidence in a document/engraving/size scope.
   Encountering a candidate is not the same as verification or learning a
@@ -49,7 +49,7 @@ PYTHONPATH=src python tests/evaluate_auto_seed.py
 PYTHONPATH=src python tests/evaluate_mixed_shapes.py
 ```
 
-All 112 tests passed on the development machine before publication of this
+All 117 tests passed on the development machine before publication of this
 experiment, including the original project tests. Tests cover multiple
 geometric staff sizes, conflicting hypotheses, abstention, evidence scope,
 independent training and test regions, and reviewed exemplar calibration.
@@ -260,3 +260,31 @@ measure boundaries, pitch/voice assignment and MusicXML export.
 All new fixtures are original geometric examples. Relation and pitch
 modules remain bounded experimental APIs, not a fully automatic
 PDF-to-MusicXML pipeline.
+
+
+## Sharp morphology and reviewed fit refinement
+
+Sharp crossbar thickness, tilt and separation are independent of vertical
+stroke lengths and stagger. The generic bank tests compact, engraved and
+lighter engraved families against both observed ink and available white
+space, using the same acceptance thresholds as the previous matcher.
+It retains flat and natural competitors. A winning mark records the
+original model family, normalized fit parameters and search channel;
+these parameters are model fits, not physical measurements or calibrated
+probabilities.
+
+`sharp_profile.py` supports a separate optional reviewed-fit consensus.
+Three distinct source regions with externally reviewed agreeing fits
+from one engraving scope and a frozen source boundary are required.
+The learner abstains on duplicates, inconsistent parameters or training
+regions beyond that boundary. The reader may search a narrow refinement
+grid only on later regions of the same scope and comparable staff size,
+and only after weak or competing generic evidence. Generic competitors
+and the existing ink thresholds remain in force. Profile evidence does
+not supply missing ink or alter pitch rules.
+
+Original tests cover compact and heavier crossbars, multiple scales,
+competing marks, frozen scope, review-region identity, improvement of a
+weak match on a separate synthetic image, and a blank negative control.
+The profile is explicitly opt-in: automatic reliable review, persistence
+and transfer between scoring applications remain future research.

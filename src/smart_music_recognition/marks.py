@@ -16,18 +16,35 @@ class Mark:
     box: tuple[int,int,int,int]
     score: float
     anchor_x: int
+    # Model parameters describe a fit, not measured source dimensions.
+    model: str | None = None
+    fit: tuple[float,float,float] | None = None
+    channel: str = "generic"
 
 
-def _accidental_model(s, kind, sx, sy, weight):
-    hx,hy=round(.85*s),round(1.75*s)
+def _accidental_model(s, kind, sx, sy, weight, style="compact"):
+    hx,hy=round(.95*s),round(1.95*s)
     im=Image.new("L",(2*hx+1,2*hy+1))
     d=ImageDraw.Draw(im)
     def line(pts,w):
         d.line([(round(hx+x*s*sx),round(hy+y*s*sy)) for x,y in pts],
                fill=1,width=max(1,round(w*s*weight)),joint="curve")
     if kind=="sharp":
-        for x in (-.22,.22):line([(x,-1.05),(x,.98)],.105)
-        for y in (-.34,.34):line([(-.48,y+.13),(.48,y-.13)],.20)
+        # Crossbars have their own spacing, slope and thickness. Longer
+        # verticals and heavier oblique bars are common engraving variants;
+        # scaling the compact model alone does not reproduce this topology.
+        if style=="compact":
+            half=.22;vertical=1.02;stagger=0.;separation=.34;slope=.13;bar=.20
+        elif style=="engraved":
+            half=.23;vertical=1.25;stagger=.08;separation=.49;slope=.17;bar=.34
+        elif style=="engraved-light":
+            half=.23;vertical=1.25;stagger=.08;separation=.47;slope=.17;bar=.25
+        else:raise ValueError("unknown sharp model")
+        for side in (-1,1):
+            x=side*half;y=-side*stagger
+            line([(x,y-vertical),(x,y+vertical)],.105)
+        for y in (-separation,separation):
+            line([(-.49,y+slope),(.49,y-slope)],bar)
     elif kind=="natural":
         line([(-.24,-1.17),(-.24,.57)],.12)
         line([(.24,-.58),(.24,1.17)],.12)
@@ -39,17 +56,17 @@ def _accidental_model(s, kind, sx, sy, weight):
     return np.asarray(im)>0
 
 
-def _accidentals(residual,valid,x0,y0,head_x,head_y,s,*,centers_x=None,centers_y=None):
+def _accidentals(residual,valid,x0,y0,head_x,head_y,s,*,centers_x=None,centers_y=None,sharp_variants=()):
     """Compare bounded left-of-head shapes against both ink and empty space."""
-    hx,hy=round(.85*s),round(1.75*s)
+    hx,hy=round(.95*s),round(1.95*s)
     tolerance=max(1,round(.065*s))
     near=ndi.binary_dilation(residual,iterations=tolerance)&valid
     choices={}
     xs=tuple(centers_x) if centers_x is not None else range(round(head_x-2.25*s),round(head_x-1.0*s)+1,max(1,round(.08*s)))
     ys=tuple(centers_y) if centers_y is not None else range(round(head_y-.17*s),round(head_y+.17*s)+1,max(1,round(.08*s)))
-    for kind in ("sharp","natural","flat"):
-        for sx,sy,weight in product((.9,1.1),(.9,1.1),(.85,1.15)):
-            p=_accidental_model(s,kind,sx,sy,weight)
+    def search(kind,variants,channel):
+        for style,sx,sy,weight in variants:
+            p=_accidental_model(s,kind,sx,sy,weight,style)
             py,px=np.where(p);a,b=px.min(),px.max()+1;c,d=py.min(),py.max()+1
             widened=ndi.binary_dilation(p,iterations=tolerance)
             margin=max(1,round(.12*s))
@@ -68,12 +85,21 @@ def _accidentals(residual,valid,x0,y0,head_x,head_y,s,*,centers_x=None,centers_y
                     if recall<.81 or explained<.82 or not .55<=density<=1.65:continue
                     score=(recall+explained)/2
                     box=(x-hx+int(a),y-hy+int(c),x-hx+int(b),y-hy+int(d))
-                    m=Mark("accidental."+kind,box,score,head_x)
+                    m=Mark("accidental."+kind,box,score,head_x,style,(sx,sy,weight),channel)
                     if kind not in choices or m.score>choices[kind].score:choices[kind]=m
+    for kind in ("sharp","natural","flat"):
+        styles=("compact","engraved","engraved-light") if kind=="sharp" else ("compact",)
+        search(kind,product(styles,(.9,1.1),(.9,1.1),(.85,1.15)),"generic")
+    ranked=sorted(choices.values(),key=lambda m:-m.score)
+    # The profile is a second channel, never a reason to omit competitors.
+    # A strong unambiguous generic result does not trigger extra work.
+    weak=not ranked or ranked[0].score<.90 or (len(ranked)>1 and ranked[0].score-ranked[1].score<.055)
+    if sharp_variants and weak:
+        search("sharp",sharp_variants,"profile")
     return sorted(choices.values(),key=lambda m:-m.score)
 
 
-def marks_for_head(local, valid, x0, y0, staff, head_x, head_y, support_boxes):
+def marks_for_head(local, valid, x0, y0, staff, head_x, head_y, support_boxes, *, sharp_variants=()):
     """Return unique mark candidates and a separate competing accidental set.
 
     local and valid are non-staff ink and its availability, in source coords.
@@ -131,7 +157,7 @@ def marks_for_head(local, valid, x0, y0, staff, head_x, head_y, support_boxes):
         # Padded pixels are not observable and may not establish shape evidence.
         pad=round(2*s)
         r=np.pad(residual,pad);v=np.pad(valid,pad,constant_values=False)
-        found=_accidentals(r,v,x0-pad,y0-pad,head_x,head_y,s)
+        found=_accidentals(r,v,x0-pad,y0-pad,head_x,head_y,s,sharp_variants=sharp_variants)
         if found:
             if len(found)>1 and found[0].score-found[1].score<.055:
                 competing=tuple(found)

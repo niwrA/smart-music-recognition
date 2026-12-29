@@ -229,7 +229,7 @@ def _residual(local, start, y0, lo, hi, evidence, s):
     return min(counts) if counts else int(patch.sum())
 
 
-def _marked_observation(obs, evidence, local, valid, start, y0, lo, hi, staff):
+def _marked_observation(obs, evidence, local, valid, start, y0, lo, hi, staff, sharp_variants=()):
     """Anchor a mark to a unique note interpretation before changing duration."""
     notes=[e for e in evidence if e.family in ("filled","hollow")]
     if not notes or any(h.kind!="note" for h in obs.alternatives):
@@ -239,7 +239,7 @@ def _marked_observation(obs, evidence, local, valid, start, y0, lo, hi, staff):
     e=notes[0]
     cx=e.x;cy=e.detail.y if e.family=="filled" else e.detail.candidate.y
     marks,competing=marks_for_head(local[:,lo-start:hi-start],valid[:,lo-start:hi-start],
-                                   lo,y0,staff,cx,cy,e.support_boxes)
+                                   lo,y0,staff,cx,cy,e.support_boxes,sharp_variants=sharp_variants)
     marked,issue=_apply_marks(obs,marks,competing)
     if issue:return obs,evidence,marks,competing,issue
     updated=replace(e,support_boxes=e.support_boxes+tuple(m.box for m in marks))
@@ -259,7 +259,7 @@ def _apply_marks(obs,marks,competing):
     return replace(obs,alternatives=hs),None
 
 
-def _prefix_accidental(ev, unsupported, local, valid, start, y0, lo, hi, staff, index):
+def _prefix_accidental(ev, unsupported, local, valid, start, y0, lo, hi, staff, index, sharp_variants=()):
     """Test a flat-like hollow lobe against the preceding-accidental prediction.
 
     Keep the raw competing event candidates separately. A stemless ring alone
@@ -272,7 +272,7 @@ def _prefix_accidental(ev, unsupported, local, valid, start, y0, lo, hi, staff, 
     if not others or any(v.family!="hollow" or v.detail.stem_supported or v.x>=e.x for v in others):
         return None
     obs,issue=_combine([e],(),staff.spacing,index)
-    obs,updated,marks,competing,issue=_marked_observation(obs,[e],local,valid,start,y0,lo,hi,staff)
+    obs,updated,marks,competing,issue=_marked_observation(obs,[e],local,valid,start,y0,lo,hi,staff,sharp_variants)
     acc=[m for m in marks if m.symbol.startswith("accidental.") and m.score>=.87]
     if issue or len(acc)!=1:return None
     a,b,c,d=acc[0].box
@@ -285,7 +285,7 @@ def _prefix_accidental(ev, unsupported, local, valid, start, y0, lo, hi, staff, 
     return obs,updated,marks,others
 
 
-def _relation_group(image,staff,a,b,local,valid,start,y0,lo,hi,capacity):
+def _relation_group(image,staff,a,b,local,valid,start,y0,lo,hi,capacity,sharp_variants=()):
     """Resolve wide regions from independent event centres and relation evidence."""
     s=staff.spacing
     beam=beam_group(image,staff,a,b)
@@ -335,7 +335,7 @@ def _relation_group(image,staff,a,b,local,valid,start,y0,lo,hi,capacity):
                     and e.detail.flag_box[0]<=q.x-.8*s}
             mark_supports=tuple(box for box in supports if box not in permit)
         marks,competing=marks_for_head(local[:,left-start:right-start],
-            valid[:,left-start:right-start],left,y0,staff,q.x,q.y,mark_supports)
+            valid[:,left-start:right-start],left,y0,staff,q.x,q.y,mark_supports,sharp_variants=sharp_variants)
         proposed.append((marks,competing))
     # A mark claimed by two different anchors is unresolved, not counted
     # twice. Keep both candidates in the trace and leave their duration alone.
@@ -363,7 +363,8 @@ def _relation_group(image,staff,a,b,local,valid,start,y0,lo,hi,capacity):
 
 def read_measure(image, staff, start_x, end_x, capacity, *,
                  whole_measure_context=False, min_evidence=.55,
-                 experience=SearchExperience(), beam_per_position=32):
+                 experience=SearchExperience(), beam_per_position=32,
+                 sharp_profile=None, scope=None, page=None, staff_index=None):
     """Read an explicitly bounded single-voice measure in eighth-note units.
 
     All detector families are searched in each isolated window, feasible
@@ -380,6 +381,12 @@ def read_measure(image, staff, start_x, end_x, capacity, *,
         raise ValueError("invalid experience")
     if not staff.left <= start_x < end_x <= staff.right+1:
         raise ValueError("invalid measure bounds")
+    sharp_variants=()
+    if sharp_profile is not None:
+        from .sharp_profile import SharpProfile
+        if not isinstance(sharp_profile,SharpProfile) or scope is None or page is None or staff_index is None:
+            raise ValueError("explicit source scope/coordinates required for sharp profile")
+        sharp_variants=sharp_profile.variants_for(scope=scope,spacing=staff.spacing,page=page,staff=staff_index,start_x=start_x)
     local, y0, valid = _nonstaff_ink(image, staff, start_x, end_x)
     windows = _ink_windows(local, start_x, staff.spacing)
     remaining = {cap}
@@ -394,7 +401,7 @@ def read_measure(image, staff, start_x, end_x, capacity, *,
         a = max(start_x, lo-round(.9*s), (windows[i-1][1]+lo)//2 if i else start_x)
         b = min(end_x, hi+round(.9*s), (hi+windows[i+1][0])//2 if i+1<len(windows) else end_x)
         if hi-lo > 3.5*s:
-            group=_relation_group(image,staff,a,b,local,valid,start_x,y0,lo,hi,cap)
+            group=_relation_group(image,staff,a,b,local,valid,start_x,y0,lo,hi,cap,sharp_variants)
             if group is None:
                 steps.append(SearchStep((lo,hi),before,(),(),(),None,"connected-or-wide-ink"))
                 remaining=set()
@@ -413,12 +420,12 @@ def read_measure(image, staff, start_x, end_x, capacity, *,
         obs, issue = _combine(ev, unsupported, s, i)
         marks=();competing=();competing_events=()
         if issue=="multiple-event-centres":
-            resolved=_prefix_accidental(ev,unsupported,local,valid,start_x,y0,lo,hi,staff,i)
+            resolved=_prefix_accidental(ev,unsupported,local,valid,start_x,y0,lo,hi,staff,i,sharp_variants)
             if resolved:
                 obs,ev,marks,competing_events=resolved
                 issue=None
         if obs is not None and not issue and not competing_events:
-            obs,ev,marks,competing,issue=_marked_observation(obs,ev,local,valid,start_x,y0,lo,hi,staff)
+            obs,ev,marks,competing,issue=_marked_observation(obs,ev,local,valid,start_x,y0,lo,hi,staff,sharp_variants)
         residual = _residual(local, start_x, y0, lo, hi, ev, s)
         if obs is not None and not issue and residual >= max(2,round(.055*s*s)):
             issue = "outside-symbol-envelope"
