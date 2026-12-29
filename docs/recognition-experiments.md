@@ -681,7 +681,7 @@ semantic memberships.
 
 An unvalidated flagged stem or rejected chain remains unresolved;
 the reader must not use a valid duration from the other stem to repair it.
-This supports isolated filled heads, not arbitrary heads shared inside
+At that checkpoint this supported isolated filled heads, not arbitrary heads shared inside
 chord stacks, isolated flags, displaced seconds or cross-staff beams.
 Hollow-head shared unisons are not included in this benchmark.
 
@@ -701,3 +701,57 @@ These fixtures are not a held-out or commercial converter benchmark.
 
 Final matrix: 48 generated measures, 768/768 exact events, zero extra
 events, 48/48 confirmed shared-head pairs and 48 complete candidates.
+
+## Displaced seconds and adjacent-note runs
+
+For filled chords containing seconds, conventional engraving places
+adjacent heads on alternating sides of their shared stem. The existing
+same-side stack detector remains; a second physical relationship detector
+matches independently detected heads to both sides of one continuous
+stroke. The farthest head from the stem tip sits on the conventional side,
+adjacent staff steps alternate sides going towards the tip, and a larger
+interval resets the side. The nearest conventional head anchors the stem
+tip so the local stem search is not clipped by unnecessarily long stems.
+
+A displaced head does not shift the rhythmic column: compute the chord's
+onset position from its ordinary-side heads only. The physical head set
+then becomes one graph node whose duration is inferred from independent
+beam evidence or the narrow unflagged-quarter grammar. Competing stems,
+overlapping membership and unexplained ink are not resolved by duration
+alone. A verified adjacent stack supersedes its same-stroke strict subset.
+
+Low-resolution consecutive chords exposed a detection problem: a head
+can score just below the normal .80 ellipse threshold because of adjacent
+ink. A second .74 threshold search is gated by strong nearby head geometry.
+A recovered weak peak must attach to the same continuous stem immediately
+adjacent to a strong head on the opposite side, and the complete stack must
+contain at least two initially strong peaks and one strong ordinary-side
+head. This is a geometric heuristic, not a calibrated probability. The
+global ordinary filled-head threshold is unchanged; weak peaks are not
+added to the ordinary note detector.
+
+Reproduce the original generated development matrix:
+
+```sh
+PYTHONPATH=src:tests python tests/evaluate_displaced_seconds.py
+```
+
+Isolated two- and three-head cases vary adjacent-step patterns and stem
+direction; full-measure cases vary staff scale, relative x-displacement,
+voice direction and beam grouping. Full event matches require exact voice,
+onset, duration and the entire pitch set. Controls include opposing stems,
+flagged quarters, and broken beams. The single-voice staff adapter also
+retains a supported isolated displaced chord alongside the original
+unresolved monophonic trace.
+
+Limitations: not a general crowded-chord or shared-head ownership model;
+hollow chords, arbitrary engraving-specific displacements, isolated
+flagged chord duration, cross-staff beams, chord accidentals and other
+marks remain future work. Geometric development fixtures are not
+evidence of real-score or commercial converter parity.
+
+Final matrix: 24/24 exact isolated chord geometries, 72 generated
+two-voice measures, 936/936 exact events and 1,584/1,584 semantic head
+memberships in exact event matches, zero extra events, and 72 complete
+candidates. All three scales, both voice directions and all three relative
+x offsets passed in the full-measure fixtures.
