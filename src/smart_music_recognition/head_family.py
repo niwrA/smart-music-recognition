@@ -50,13 +50,13 @@ def _ellipse(x,y,rx,ry,angle):
     u=x*np.cos(angle)+y*np.sin(angle);v=-x*np.sin(angle)+y*np.cos(angle)
     return (u/rx)**2+(v/ry)**2
 
-def _valid_rows(staff,y):
+def _valid_rows(staff,y,ledger_depth=2):
     # At likely ledger positions, do not presume ink is part of the glyph.
     # This masks a few pixels even if no actual ledger line exists; it is a
     # conservative observability model, not line-removal or reconstruction.
     s=staff.spacing
-    lines=[*staff.lines_y,staff.lines_y[0]-s,staff.lines_y[0]-2*s,
-           staff.lines_y[-1]+s,staff.lines_y[-1]+2*s]
+    lines=[*staff.lines_y,*[staff.lines_y[0]-k*s for k in range(1,ledger_depth+1)],
+           *[staff.lines_y[-1]+k*s for k in range(1,ledger_depth+1)]]
     return np.min(np.abs(np.asarray(y)[...,None]-lines),axis=-1) > max(.75,.075*s)
 
 def fit_filled_family(image,staff,seeds,*,context):
@@ -118,21 +118,29 @@ def _masks(s,g):
     arcs=tuple(ring & (abs(np.angle(np.exp(1j*(theta-a))))<=np.pi/4) for a in (0,np.pi/2,np.pi,-np.pi/2))
     return ring,hole,outside,arcs
 
-def search_family(image,staff,profile,*,context,start_x,end_x,shapes=None):
+def search_family(image,staff,profile,*,context,start_x,end_x,shapes=None,staff_steps=None):
     """Search only in the requested region; no rhythm guessed or forced.
     All scores are heuristic, each contrast is normalized by visible pixels."""
     if context!=profile.context or not .9<=staff.spacing/profile.spacing<=1.1:raise ValueError("incompatible engraving context")
     if not staff.left<=start_x<end_x<=staff.right+1:raise ValueError("invalid interval")
     s=staff.spacing;ink=_ink(image);top=staff.lines_y[0]
-    ymin=max(staff.crop[1],round(top-2.85*s));ymax=min(staff.crop[3],round(staff.lines_y[-1]+3.1*s))
+    steps=tuple(range(-5,15)) if staff_steps is None else tuple(sorted(set(staff_steps)))
+    if not steps:return []
+    if min(steps)<-14 or max(steps)>22:raise ValueError("bounded staff step range")
+    depth=2 if staff_steps is None else max(2,(-min(steps))//2,(max(steps)-8)//2)
+    if staff_steps is None:
+        ymin=max(staff.crop[1],round(top-2.85*s));ymax=min(staff.crop[3],round(staff.lines_y[-1]+3.1*s))
+    else:
+        ymin=max(staff.crop[1],round(top+(min(steps)/2-.4)*s))
+        ymax=min(staff.crop[3],round(top+(max(steps)/2+.4)*s)+1)
     if ymin>=ymax:return []
     pad=round(1.5*s);lo=max(0,start_x-pad);hi=min(ink.shape[1],end_x+pad)
     yl=max(staff.crop[1],ymin-pad);yh=min(staff.crop[3],ymax+pad)
-    visible=np.broadcast_to(_valid_rows(staff,np.arange(yl,yh))[:,None],(yh-yl,hi-lo)).astype(float)
+    visible=np.broadcast_to(_valid_rows(staff,np.arange(yl,yh),depth)[:,None],(yh-yl,hi-lo)).astype(float)
     sample=ink[yl:yh,lo:hi]*visible
     view=(slice(ymin-yl,ymax-yl),slice(start_x-lo,end_x-lo))
     lattice=np.zeros((ymax-ymin,end_x-start_x),bool)
-    for k in range(-5,15):
+    for k in steps:
         y=round(top+k*s/2-ymin)
         if 0<=y<len(lattice):lattice[max(0,y-1):y+2]=True
     proposals=[]

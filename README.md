@@ -16,6 +16,7 @@ The library now also contains independently testable research modules:
 - Score-local filled-head adaptation using independent prefix consensus and frozen training boundaries.
 - A versioned 42-symbol dictionary and document-scoped recognition profiles, including unresolved competing identities.
 - Generic hollow-head hypotheses and geometric transfer from filled to hollow/whole notehead families. A reviewed hollow exemplar can refine a provisional outline model for subsequent searches.
+- Bounded ledger-line recovery over shared inter-staff space, preserving competing staff assignments. Conventional rectangular half/whole rest hypotheses with explicit whole-measure context for duration decoding.
 
 These modules are experimental Python APIs, not yet integrated into the CLI's transcription path. They do not establish pitch, duration or complete score accuracy. See [recognition experiments](docs/recognition-experiments.md) for reproduction and limits.
 

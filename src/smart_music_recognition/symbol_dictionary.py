@@ -6,7 +6,7 @@ templates, musical passages or a claim that every type has a detector.
 from dataclasses import dataclass
 from types import MappingProxyType
 
-DICTIONARY_VERSION = "1.1"
+DICTIONARY_VERSION = "1.2"
 
 
 @dataclass(frozen=True)
@@ -37,8 +37,8 @@ DEFINITIONS = (
     _symbol("flag.thirty_second","rhythm","duration-component","Three appendages at free stem end",("stem",)),
     _symbol("beam","rhythm","duration-component","Thick line joining stem ends; count and slope matter",("multiple-stems",)),
     _symbol("dot.augmentation","rhythm","duration-modifier","Small dot to right of event; staff-relative location",("notehead","rest")),
-    _symbol("rest.whole","rest","silent-duration","Small block suspended from a staff line",("event","measure")),
-    _symbol("rest.half","rest","silent-duration","Small block resting on a staff line",("event",)),
+    _symbol("rest.whole","rest","silent-duration","Small block suspended from a staff line",("event","measure"),"block-rest-hypothesis"),
+    _symbol("rest.half","rest","silent-duration","Small block resting on a staff line",("event",),"block-rest-hypothesis"),
     _symbol("rest.quarter","rest","silent-duration","Angular descending stroke with hooked lower region",("event",)),
     _symbol("rest.eighth","rest","silent-duration","Small upper hook and descending diagonal stem",("event",)),
     _symbol("rest.sixteenth","rest","silent-duration","Two hooks and descending diagonal stem",("event",)),
@@ -56,7 +56,7 @@ DEFINITIONS = (
     _symbol("barline.single","structure","measure-boundary","Vertical stroke spanning staff; distinguish stems",("measure-boundary",),"geometry-hypothesis"),
     _symbol("barline.double","structure","section-boundary","Two adjacent vertical strokes",("measure-boundary",)),
     _symbol("barline.repeat","structure","repeat-boundary","Paired dots beside vertical strokes",("measure-boundary",)),
-    _symbol("ledger.line","structure","pitch-reference","Short horizontal stroke beyond staff",("notehead",)),
+    _symbol("ledger.line","structure","pitch-reference","Short horizontal stroke beyond staff",("notehead",),"ledger-chain-hypothesis"),
     _symbol("tie","connection","sustain","Arc between same-pitch events",("notehead","next-event")),
     _symbol("slur","connection","phrasing","Arc spanning events; compare tie alternatives",("multiple-events",)),
     _symbol("tuplet.number","rhythm","grouping","Digit or digits adjacent to group/bracket",("rhythmic-group",)),

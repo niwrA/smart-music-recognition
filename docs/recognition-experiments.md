@@ -13,7 +13,7 @@ manifest or imply a complete PDF-to-MusicXML conversion.
   agreeing filled-head examples, then freeze the training region. The
   adaptive result supplements the generic detector. Ambiguous consensus
   abstains; no self-training from later inference.
-- `symbol_dictionary.py` defines a vocabulary (version 1.1, 42 symbol
+- `symbol_dictionary.py` defines a vocabulary (version 1.2, 42 symbol
   types) and actual detector maturity. `recognition_profile.py` keeps
   typed, source-region evidence in a document/engraving/size scope.
   Encountering a candidate is not the same as verification or learning a
@@ -32,8 +32,8 @@ manifest or imply a complete PDF-to-MusicXML conversion.
 The scope and independent training/evaluation regions are caller
 responsibilities. The current detector works with printed raster imagery
 and a limited half-space lattice. It is not a font/engraver identification
-system. It can miss notes far above or below staff crop boundaries, especially
-in grand-staff notation. Rest/dot/beam/accidental detection, voice assignment,
+system. It can still miss notes far above or below staff crop boundaries, especially
+in grand-staff notation. Additional symbol types, dot/beam/accidental detection, voice assignment,
 full rhythmic decoding and MusicXML export still require implementation.
 The monophonic measure decoder must not be used to force polyphonic material
 into one voice.
@@ -49,7 +49,7 @@ PYTHONPATH=src python tests/evaluate_auto_seed.py
 PYTHONPATH=src python tests/evaluate_mixed_shapes.py
 ```
 
-All 65 tests passed on the development machine before publication of this
+All 73 tests passed on the development machine before publication of this
 experiment, including the original project tests. Tests cover multiple
 geometric staff sizes, conflicting hypotheses, abstention, evidence scope,
 independent training and test regions, and reviewed exemplar calibration.
@@ -69,6 +69,30 @@ are deliberately excluded.
   Motivates treating line interference explicitly rather than assuming
   removed staff lines leave an undamaged glyph.
 
-Next: staff ownership and ledger-line evidence, rest hypotheses and
-context-guided search; then independent annotated benchmark and end-to-end
-evaluation.
+## Shared staff gaps and block-rest family
+
+- `ledger_search.py`: a bounded extension can search through the neighboring
+  staff gap but not enter the adjacent five-line body. It checks each required
+  ledger level, retaining line coverage and lateral support. Competing staff
+  or staff-step hypotheses are grouped, never silently resolved by proximity.
+  Conventional searches remain unchanged. The extension covers hollow heads,
+  not all outside-staff symbols. Caller supplies neighboring staves and
+  requested horizontal intervals.
+- `block_rests.py`: shared rectangular geometry, observed above/below the
+  middle/second-from-top staff line in conventional single-voice placement.
+  Checks connected rectangular ink, contiguous edges and free-side whitespace.
+  The candidate's visible geometry is recorded separately from duration.
+  A whole-rest-shaped glyph may represent a measure of different duration;
+  the decoder adapter offers that reading only with explicitly supplied
+  measure capacity and a separately established whole-bar rest context.
+  Shifted voice rests, other rest types, dotted rests, and multi-measure rest
+  bars are outside scope. The decoder adapter uses eighth-note units; the
+  caller groups competing event observations and confirms monophonic capacity.
+
+Original fixtures cover a high ledger note across a geometric midpoint,
+missing ledger-chain evidence, competing ownership, and both block-rest shapes
+at three staff sizes. Further tests verify whole-measure semantics and
+profile recording. No end-to-end automatic measure recognition is claimed.
+
+Next: shorter rests and context-guided event search, then independent annotated
+benchmark and end-to-end evaluation.

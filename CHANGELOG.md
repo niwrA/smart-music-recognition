@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Bounded high/low ledger-note recovery and unresolved alternative staff assignments in shared gaps. Conventional half/whole block-rest evidence and opt-in whole-measure interpretation; symbol dictionary 1.2.
 - Experimental bounded predictive monophonic decoding and simple visual measure evidence.
 - Score-local independent filled-head consensus and adaptive searches; versioned musical symbol dictionary and scoped recognition profiles.
 - Generic hollow notehead hypotheses, filled-to-hollow family geometry transfer, and reviewed hollow exemplar refinement. Synthetic tests at multiple staff sizes. These remain library experiments, not complete transcription.
