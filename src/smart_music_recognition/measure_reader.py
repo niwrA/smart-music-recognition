@@ -147,7 +147,10 @@ def _search(image, staff, a, b, order, capacity, whole_measure_context):
                 c = h.candidate
                 # Stem supported -> half candidate. Missing stem alone is
                 # insufficient to exclude a half; preserve both hypotheses.
-                score = min(1., (h.ring_coverage+h.minimum_arc_coverage)/2)
+                ring_score = (h.ring_coverage+h.minimum_arc_coverage)/2
+                # A stem independently confirms a stemmed ring. Combine its
+                # conservative observed support floor, not a rhythmic prior.
+                score = max(ring_score,.8*ring_score+.2*.78) if h.stem_supported else ring_score
                 if h.stem_supported:
                     hs = (Hypothesis("note", Fraction(4), score, c.staff_step_from_top),)
                 else:
@@ -293,12 +296,45 @@ def _relation_group(image,staff,a,b,local,valid,start,y0,lo,hi,capacity,sharp_va
         obs=beam.observations
         anchors=tuple(Anchor(o.id,d.x,d.y,d.step) for o,d in zip(obs,beam.stems))
         supports=beam.support_boxes
-        base_evidence=()
+        # A wide connected ink window is not necessarily a single beam.
+        # Inspect the space beyond its proven extent for separately supported
+        # stemmed hollow heads; preserve the beam's original observations.
+        beam_envelope=Evidence("beam",obs[0].x,(lo,y0,hi,y0+len(local)),(),beam,supports)
+        outside=_residual(local,start,y0,lo,hi,(beam_envelope,),s)
+        extras=[]
+        if outside>=max(2,round(.055*s*s)):
+            extras,_=_search(image,staff,a,b,("hollow",),capacity,False)
+        last=anchors[-1].x;first=anchors[0].x
+        beam_left=min(box[0] for box in supports)
+        beam_right=max(box[2] for box in supports)
+        extras=tuple(e for e in extras if e.detail.stem_supported and
+            (e.x<first-1.15*s and e.box[2]<=beam_left or
+             e.x>last+1.15*s and e.box[0]>=beam_right))
+        if extras and all(q.x-p.x>=1.15*s for p,q in zip(extras,extras[1:])):
+            pairs=list(zip(obs,anchors))
+            for e in extras:
+                o=Observation(f"independent-hollow-{e.x}",e.x,e.alternatives)
+                pairs.append((o,Anchor(o.id,e.x,e.detail.candidate.y,e.alternatives[0].step)))
+            pairs.sort(key=lambda pair:pair[0].x)
+            obs,anchors=map(tuple,zip(*pairs))
+            supports+=tuple(box for e in extras for box in e.support_boxes)
+            base_evidence=extras
+        else:
+            base_evidence=()
         unsupported=()
         arcs=()
     else:
         ev,unsupported=_search(image,staff,a,b,("filled","hollow"),capacity,False)
-        if unsupported or not 2<=len(ev)<=5:return None
+        if not 1<=len(ev)<=5:return None
+        if len(ev)==1:
+            # Unknown connected marks must not erase a separately validated
+            # stemmed ring. Residual pixels still block a clean status.
+            e=ev[0]
+            if e.family!="hollow" or not e.detail.stem_supported:return None
+            if any(not (e.box[0]-.2*s<=h.x<=e.box[2]+.2*s and
+                        e.box[1]-.2*s<=h.y<=e.box[3]+.2*s and
+                        h.staff_step_from_top==e.alternatives[0].step) for h in unsupported):return None
+        elif unsupported:return None
         ev=sorted(ev,key=lambda e:e.x)
         if any(q.x-p.x<1.15*s for p,q in zip(ev,ev[1:])):return None
         obs=tuple(Observation(f"relation-{e.x}-{i}",e.x,e.alternatives) for i,e in enumerate(ev))
@@ -307,7 +343,7 @@ def _relation_group(image,staff,a,b,local,valid,start,y0,lo,hi,capacity,sharp_va
         arcs=arc_candidates(image,staff,anchors)
         supports=tuple(box for e in ev for box in e.support_boxes)
         base_evidence=tuple(ev)
-    tuplet=triplet_candidate(image,staff,anchors,beam=beam) if len(anchors)==3 else None
+    tuplet=triplet_candidate(image,staff,anchors,beam=beam) if len(anchors)==3 and not (beam and base_evidence) else None
     # A projection window can join an accidental/ledger mark to a nearby
     # event. Distinct supported centres are retained even without a relation;
     # unexplained connecting ink still prevents a clean status.

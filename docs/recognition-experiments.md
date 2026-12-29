@@ -49,7 +49,7 @@ PYTHONPATH=src python tests/evaluate_auto_seed.py
 PYTHONPATH=src python tests/evaluate_mixed_shapes.py
 ```
 
-All 117 tests passed on the development machine before publication of this
+All 121 tests passed on the development machine before publication of this
 experiment, including the original project tests. Tests cover multiple
 geometric staff sizes, conflicting hypotheses, abstention, evidence scope,
 independent training and test regions, and reviewed exemplar calibration.
@@ -288,3 +288,30 @@ competing marks, frozen scope, review-region identity, improvement of a
 weak match on a separate synthetic image, and a blank negative control.
 The profile is explicitly opt-in: automatic reliable review, persistence
 and transfer between scoring applications remain future research.
+
+
+## Recovery of independent hollow evidence
+
+A projected ink window is a search region, not a semantic object. A
+stem-supported hollow candidate can survive a wide window containing an
+unknown expression or connector, provided no separate competing filled-head
+candidate is unexplained. The remaining ink still blocks clean status.
+
+A validated beam group can account for only part of a wide window. If its
+support envelope leaves material residual ink, the reader searches for
+independently validated stemmed rings beyond the beam extent. Recovered
+centres must be horizontally separated from the beam and each other.
+The beam-derived observations and their durations are preserved; an unrelated
+hollow observation cannot be interpreted as part of a beam triplet.
+
+The decoder's evidence threshold does not change. For an already accepted
+hollow ring with independently verified stem support, the heuristic utility
+is the maximum of the original ring utility and an 80/20 combination of
+ring utility and the conservative stem support floor (0.78). Stem support
+cannot create a hollow candidate or substitute for ring evidence. These
+utilities are not probabilities; this weighting needs wider validation.
+
+Original fixtures cover unknown wide expression ink, a beam adjacent to
+an independent hollow event, an unknown stroke with no missing event, and
+a thinner ring with separately verified stem support. Rhythmic capacity
+does not invent a missing event, and residual ink is still reported.
