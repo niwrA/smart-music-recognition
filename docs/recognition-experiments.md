@@ -49,7 +49,7 @@ PYTHONPATH=src python tests/evaluate_auto_seed.py
 PYTHONPATH=src python tests/evaluate_mixed_shapes.py
 ```
 
-128 regression tests and one additional independent-rhythm test passed on the development machine before publication of this
+141 regression tests passed on the development machine before publication of this
 experiment, including the original project tests. Tests cover multiple
 geometric staff sizes, conflicting hypotheses, abstention, evidence scope,
 independent training and test regions, and reviewed exemplar calibration.
@@ -324,8 +324,9 @@ with explicit stacked 4/4 and full-height barline geometry. It searches
 the intervals between candidate boundaries, retaining unexplained strokes
 and trailing unbounded regions. A tall vertical stroke with substantial
 continuation outside the staff is ambiguous rather than an automatic split.
-Meter continuation, pickups, repeats, mid-staff key/meter/clef changes,
-other meters and complete logical score identity are not implemented here.
+Pickups, repeats, mid-staff key/meter/clef changes, other meters and
+complete logical score identity are not implemented here. Scoped continuation
+headers are described below.
 
 For two connected staves, independently detected matching boundary
 coordinates and visible continuous ink across their gap corroborate extended
@@ -365,3 +366,36 @@ Use synchronized barline boundaries and voice capacity as constraints,
 not a reason to synthesize missing notes. Evaluate onset, spelled pitch,
 duration, chord membership and voice assignment separately; permit voice
 label permutations when comparing equivalent voice identities.
+
+
+## Scoped continuation headers and shared-stem chords
+
+`continuation.py` retains the source identity of the last explicitly
+recognized supported meter, under a caller-established logical-staff scope.
+A fresh explicit header takes precedence. With no repeated meter the new
+staff must have a supported visible clef and stem-supported first filled head,
+and the preceding signature must match the earlier key. A zero-fifths
+candidate permits only small horizontal non-key fragments near that head;
+their boxes remain recorded and all their pixels stay in the measure window.
+Unknown tall shapes, conflicting signatures and mismatched scopes abstain.
+An inherited meter is semantic provenance, not fabricated image coordinates.
+`read_staff_sequence` propagates only through complete staff candidates;
+an unresolved staff breaks continuation. Part identity across page/system
+boundaries remains an upstream problem. Openings with only rests, hollow
+or grace notes and non-4/4 meter require further work.
+
+`chords.py` groups independently scored filled heads at approximately the
+same horizontal position, checks distinct staff steps, a conventional
+unflagged outer stem and an almost continuous shared stem across all heads.
+It retains each original head, stem tip/coverage and supporting boxes as a
+common quarter-duration hypothesis. An independently supported opposing
+stem beyond the outermost head prevents a chord proposal. This narrow
+baseline handles same-side filled heads separated by thirds or wider;
+seconds, flags/beams, hollow chords, accidentals and cross-staff voice
+assignment remain unsupported. The staff reader searches for these chord
+candidates after unresolved monophonic measures, preserves the evidence
+separately, and does not flatten the chord into successive events or clear
+the unresolved status. Candidate stem coverage is not a probability.
+Original regression fixtures cover both stem directions, three scales,
+two and three heads, opposing stems, disconnected heads, flagged stems,
+single-note controls and preservation in the staff evidence trace. 

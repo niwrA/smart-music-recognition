@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Scoped continuation header candidates with meter provenance and conservative signature checks; shared-stem quarter chord hypotheses and unresolved-measure evidence retention.
 - Explicit-4/4 staff reader, barline candidate intervals, connected grand-staff boundary corroboration, original 352-event stress benchmark and chord/overlapping-voice negative controls.
 - Preserve independently supported stemmed hollow heads in wide regions and beyond beam groups with residual ink; combine separate ring and stem evidence without relaxing decoder acceptance.
 - Three parametric sharp families with independent stroke geometry, optional reviewed-fit consensus and bounded later-region refinement; dictionary 1.6.

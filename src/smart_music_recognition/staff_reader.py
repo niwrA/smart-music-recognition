@@ -2,7 +2,7 @@
 
 A shared x-coordinate is not an onset or voice assignment. Only independently
 read monophonic staff candidates are returned; chords and cross-staff notation
-are not decoded here. No continuations or missing meter/key changes are guessed.
+are not decoded here. Continuation requires an explicitly established logical-staff scope.
 """
 from dataclasses import dataclass
 from fractions import Fraction
@@ -10,6 +10,7 @@ from .vision import _ink, barline_candidates, Staff
 from .layout import analyze_page
 from .pitch_context import HeaderContext, read_header_context
 from .measure_reader import MeasureRead, read_measure
+from .chords import ChordCandidate, chord_candidates
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class StaffMeasure:
     interval: tuple[int,int]
     end_boundary: Boundary
     reading: MeasureRead | None
+    chords: tuple[ChordCandidate,...] = ()
 
 
 @dataclass(frozen=True)
@@ -79,13 +81,36 @@ def _boundaries(image,staff,start,corroborated=()):
     return tuple(out)
 
 
-def read_staff(image,staff:Staff)->StaffRead:
-    """Read an explicit supported 4/4 opening, then candidate barline intervals."""
-    return _read_staff(image,staff,read_header_context(image,staff))
+def read_staff(image,staff:Staff,*,context=None,scope=None)->StaffRead:
+    """Read explicit 4/4 or a scoped continuation, then barline intervals."""
+    if context is not None:
+        from .continuation import read_continuation_header
+        header=read_continuation_header(image,staff,context,scope=scope)
+    else:header=read_header_context(image,staff)
+    return _read_staff(image,staff,header)
+
+
+def read_staff_sequence(items,*,scope):
+    """Read caller-established same logical staff in source order.
+
+    Each item is (source_id, image, staff). A failed header clears the context;
+    never transfer a guess through an unresolved system or to another part.
+    """
+    from .continuation import context_from_header
+    if not scope:raise ValueError("explicit logical-staff scope required")
+    context=None;out=[];seen=set()
+    for source,image,staff in items:
+        if not source or source in seen:raise ValueError("unique source identifiers required")
+        seen.add(source)
+        r=read_staff(image,staff,context=context,scope=scope)
+        out.append(r)
+        # An unresolved interval might contain an unrecognized context change.
+        context=context_from_header(r.header,scope=scope,source=source) if r.status=="complete-staff-candidate" else None
+    return tuple(out)
 
 
 def _read_staff(image,staff,header,corroborated=()):
-    if header.status!="candidate" or header.meter.kind!="meter-4/4":
+    if header.status not in ("candidate","continuation-candidate") or header.meter.kind!="meter-4/4":
         return StaffRead("unresolved-header",header,(),(),None)
     cap=Fraction(8);start=header.event_start
     bounds=_boundaries(image,staff,start,corroborated)
@@ -96,7 +121,11 @@ def _read_staff(image,staff,header,corroborated=()):
         # An ambiguous stroke in this interval remains visible and blocks
         # clean staff status even if the monophonic decode happens to fit.
         reading=read_measure(image,staff,a,z,cap) if z-a>=2*staff.spacing else None
-        measures.append(StaffMeasure((a,z),b,reading))
+        # A failed monophonic interpretation is a useful trigger for
+        # shared-stem evidence. Preserve it without pretending its pitches
+        # are successive events or claiming a polyphonic decode.
+        chords=chord_candidates(image,staff,a,z) if reading is not None and reading.status!="complete-candidate" else ()
+        measures.append(StaffMeasure((a,z),b,reading,chords))
         a=b.right
     tail=(a,staff.right+1) if not barriers or staff.right-barriers[-1].x>.55*staff.spacing else None
     status="complete-staff-candidate" if (measures and tail is None and
