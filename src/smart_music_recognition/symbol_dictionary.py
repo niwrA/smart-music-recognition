@@ -6,7 +6,7 @@ templates, musical passages or a claim that every type has a detector.
 from dataclasses import dataclass
 from types import MappingProxyType
 
-DICTIONARY_VERSION = "1.3"
+DICTIONARY_VERSION = "1.4"
 
 
 @dataclass(frozen=True)
@@ -32,11 +32,11 @@ DEFINITIONS = (
     _symbol("notehead.open","notehead","pitch-and-duration-component","Hollow rounded contour",("event","chord","cue"),"hollow-head-hypothesis"),
     _symbol("notehead.whole","notehead","pitch-and-duration-component","Open wider contour; normally no stem",("event","chord"),"hollow-head-hypothesis"),
     _symbol("stem","rhythm","duration-component","Thin vertical stroke attached to head",("notehead","chord"),"support-only"),
-    _symbol("flag.eighth","rhythm","duration-component","One curved appendage at free stem end",("stem",),"upward-stem-hypothesis"),
+    _symbol("flag.eighth","rhythm","duration-component","One curved appendage at free stem end",("stem",),"bidirectional-stem-hypothesis"),
     _symbol("flag.sixteenth","rhythm","duration-component","Two appendages at free stem end",("stem",)),
     _symbol("flag.thirty_second","rhythm","duration-component","Three appendages at free stem end",("stem",)),
-    _symbol("beam","rhythm","duration-component","Thick line joining stem ends; count and slope matter",("multiple-stems",)),
-    _symbol("dot.augmentation","rhythm","duration-modifier","Small dot to right of event; staff-relative location",("notehead","rest")),
+    _symbol("beam","rhythm","duration-component","Thick line joining stem ends; count and slope matter",("multiple-stems",),"uniform-beam-hypothesis"),
+    _symbol("dot.augmentation","rhythm","duration-modifier","Small dot to right of event; staff-relative location",("notehead","rest"),"isolated-note-mark-hypothesis"),
     _symbol("rest.whole","rest","silent-duration","Small block suspended from a staff line",("event","measure"),"block-rest-hypothesis"),
     _symbol("rest.half","rest","silent-duration","Small block resting on a staff line",("event",),"block-rest-hypothesis"),
     _symbol("rest.quarter","rest","silent-duration","Angular descending stroke with hooked lower region",("event",),"short-rest-hypothesis"),
@@ -44,9 +44,9 @@ DEFINITIONS = (
     _symbol("rest.sixteenth","rest","silent-duration","Two hooks and descending diagonal stem",("event",),"short-rest-hypothesis"),
     _symbol("rest.thirty_second","rest","silent-duration","Three hooks and descending diagonal stem",("event",)),
     _symbol("rest.multimeasure","rest","silent-duration","Horizontal block/bar with count text",("measure",)),
-    _symbol("accidental.sharp","accidental","pitch-modifier","Two near-vertical and two crossing strokes",("key-signature","before-notehead")),
-    _symbol("accidental.flat","accidental","pitch-modifier","Tall upright and rounded lower lobe",("key-signature","before-notehead")),
-    _symbol("accidental.natural","accidental","pitch-modifier","Two offset uprights joined by short strokes",("key-signature","before-notehead")),
+    _symbol("accidental.sharp","accidental","pitch-modifier","Two near-vertical and two crossing strokes",("key-signature","before-notehead"),"isolated-note-mark-hypothesis"),
+    _symbol("accidental.flat","accidental","pitch-modifier","Tall upright and rounded lower lobe",("key-signature","before-notehead"),"isolated-note-mark-hypothesis"),
+    _symbol("accidental.natural","accidental","pitch-modifier","Two offset uprights joined by short strokes",("key-signature","before-notehead"),"isolated-note-mark-hypothesis"),
     _symbol("accidental.double_sharp","accidental","pitch-modifier","Cross-shaped glyph with widened ends",("before-notehead",)),
     _symbol("accidental.double_flat","accidental","pitch-modifier","Two adjacent flat shapes",("before-notehead",)),
     _symbol("meter.4_4","meter","meter-hypothesis","Two vertically aligned digit-four forms",("after-clef","after-key-signature","meter-change"),"opening-hypothesis"),
@@ -60,9 +60,9 @@ DEFINITIONS = (
     _symbol("tie","connection","sustain","Arc between same-pitch events",("notehead","next-event")),
     _symbol("slur","connection","phrasing","Arc spanning events; compare tie alternatives",("multiple-events",)),
     _symbol("tuplet.number","rhythm","grouping","Digit or digits adjacent to group/bracket",("rhythmic-group",)),
-    _symbol("articulation.staccato","articulation","performance-modifier","Small dot above or below head",("notehead",)),
-    _symbol("articulation.accent","articulation","performance-modifier","Wedge above or below event",("event",)),
-    _symbol("articulation.tenuto","articulation","performance-modifier","Short horizontal stroke above or below event",("event",)),
+    _symbol("articulation.staccato","articulation","performance-modifier","Small dot above or below head",("notehead",),"isolated-note-mark-hypothesis"),
+    _symbol("articulation.accent","articulation","performance-modifier","Wedge above or below event",("event",),"isolated-note-mark-hypothesis"),
+    _symbol("articulation.tenuto","articulation","performance-modifier","Short horizontal stroke above or below event",("event",),"isolated-note-mark-hypothesis"),
     _symbol("ornament.fermata","ornament","performance-modifier","Arc enclosing central dot",("event","rest","barline")),
     _symbol("ornament.trill","ornament","performance-modifier","Letter-like mark with possible wavy continuation",("event",)),
     _symbol("dynamic.text","expression","volume-modifier","Character group above or below staff",("event","staff")),

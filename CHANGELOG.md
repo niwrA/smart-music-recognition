@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Bidirectional stem/flag hypotheses, uniform full-beam groups (one/two), isolated-note articulation, augmentation dot and accidental marks. Provisional search ordering experience and dictionary 1.4; source evidence and unresolved competitors retained.
 - Sequential isolated-event measure reader: rhythm-feasible search ordering, joined visual evidence, unknown-region/envelope guards and rational-duration backtracking. All detector families still run; no complete score decoding claimed.
 - Parametric short-rest hypotheses (quarter, eighth, sixteenth), shared hook geometry, profile observations and exclusive decoder alternatives; symbol dictionary 1.3. Document future staff-relative scan distortion handling.
 - Bounded high/low ledger-note recovery and unresolved alternative staff assignments in shared gaps. Conventional half/whole block-rest evidence and opt-in whole-measure interpretation; symbol dictionary 1.2.

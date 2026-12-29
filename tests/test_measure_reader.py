@@ -103,7 +103,7 @@ class MeasureReaderTests(unittest.TestCase):
     def test_attached_x_unknown_ink_prevents_clean_status(self):
         im=mixed(("quarter-note",))
         d=ImageDraw.Draw(im)
-        d.ellipse((6*16-3,10*16-3,6*16+3,10*16+3),fill=0)
+        d.rectangle((6*16-3,10*16-8,6*16+3,10*16+8),fill=0)
         r=self.read(im,2)
         self.assertEqual(len(r.steps),1)
         self.assertIsNotNone(r.decoding.best_complete)
@@ -122,3 +122,13 @@ class MeasureReaderTests(unittest.TestCase):
         self.assertEqual(r.status,"complete-candidate")
         self.assertEqual({h.duration for h in r.observations[0].alternatives},{4,8})
         self.assertEqual(r.decoding.best_complete.events[0].hypothesis.duration,8)
+
+    def test_experience_only_changes_order_not_evidence(self):
+        from smart_music_recognition.measure_reader import SearchExperience
+        im=mixed(("quarter-note","quarter-rest"))
+        normal=self.read(im,4)
+        preferred=self.read(im,4,experience=SearchExperience((("short-rest",10),)))
+        self.assertNotEqual(normal.steps[0].search_order,preferred.steps[0].search_order)
+        self.assertEqual(preferred.steps[0].search_order[0],"short-rest")
+        self.assertEqual(normal.observations,preferred.observations)
+        self.assertGreater(dict(preferred.experience.counts)["short-rest"],10)

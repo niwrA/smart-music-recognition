@@ -13,7 +13,7 @@ manifest or imply a complete PDF-to-MusicXML conversion.
   agreeing filled-head examples, then freeze the training region. The
   adaptive result supplements the generic detector. Ambiguous consensus
   abstains; no self-training from later inference.
-- `symbol_dictionary.py` defines a vocabulary (version 1.2, 42 symbol
+- `symbol_dictionary.py` defines a vocabulary (version 1.4, 42 symbol
   types) and actual detector maturity. `recognition_profile.py` keeps
   typed, source-region evidence in a document/engraving/size scope.
   Encountering a candidate is not the same as verification or learning a
@@ -33,8 +33,8 @@ The scope and independent training/evaluation regions are caller
 responsibilities. The current detector works with printed raster imagery
 and a limited half-space lattice. It is not a font/engraver identification
 system. It can still miss notes far above or below staff crop boundaries, especially
-in grand-staff notation. Additional symbol types, dot/beam/accidental detection, voice assignment,
-full rhythmic decoding and MusicXML export still require implementation.
+in grand-staff notation. Broader symbol coverage, voice assignment, full rhythmic
+decoding and MusicXML export still require implementation.
 The monophonic measure decoder must not be used to force polyphonic material
 into one voice.
 
@@ -49,7 +49,7 @@ PYTHONPATH=src python tests/evaluate_auto_seed.py
 PYTHONPATH=src python tests/evaluate_mixed_shapes.py
 ```
 
-All 87 tests passed on the development machine before publication of this
+All 97 tests passed on the development machine before publication of this
 experiment, including the original project tests. Tests cover multiple
 geometric staff sizes, conflicting hypotheses, abstention, evidence scope,
 independent training and test regions, and reviewed exemplar calibration.
@@ -161,9 +161,48 @@ reading. Whole-bar silence requires explicit caller context and visible evidence
 Original fixtures cover mixed filled/hollow notes and rests, different scales,
 fractional rhythmic capacity, weak-flag reconsideration, explicit whole-bar
 semantics, unknown ink, extra events and connected regions. Stemless open heads
-retain whole and half possibilities. No automatic measure boundaries, arbitrary
-meters, dotted rhythm, beams, down-stem filled notes, chords, articulations,
-accidentals, or voice assignment are established. The reader is not wired into
-the CLI. Next steps: support connected/beamed and more common event structures,
-improve mark classification, then independent annotated benchmark and end-to-end
-evaluation.
+retain whole and half possibilities. The initial reader did not support
+beams, down-stem filled notes, dotted rhythm, articulations or accidentals.
+Those have limited subsequent extensions below. No automatic measure boundaries,
+chords or voice assignment are established; the reader is not wired into the CLI.
+
+## Bidirectional stems, uniform beams and event-relative marks
+
+- Stem search is shared in head-to-tip coordinates, with the conventional
+  stem side and flag region mapped back into original pixels. Ambiguous
+  multiple stems are unresolved. Only isolated quarter/eighth duration
+  alternatives are modeled; multiple flags are not yet classified.
+- Continuous one/two beam groups are recognized by independently supported
+  same-direction stems and thick connected stripes spanning each adjacent
+  pair, not by black pixels at the expected rhythm alone. The reader proposes
+  one duration per supported head and checks residual group ink. It only
+  currently tests wide connected regions; partial/mixed beams, grace notes,
+  cross-staff groups and markings in beam groups remain unsupported.
+- Isolated-note marks are searched in non-staff ink outside note support
+  envelopes. Staccato/tenuto/accent candidates depend on shape and relative
+  position. The dot to the right of a note uses predicted staff position
+  and modifies duration by the exact factor 3/2. Single dots only; dotted
+  rests, multi-dotted notes, and crowded/shared marks are not covered.
+- Sharp/flat/natural models are original geometry, compared in a bounded
+  left-of-head region, excluding unobservable staff rows. Both visible model
+  support and explained ink are required. Ambiguous matches remain unresolved.
+  A strongly supported preceding accidental can explain a competing stemless
+  hollow-head fragment, retained separately in the source evidence trace.
+  No key-signature interpretation or double accidentals are established.
+- The measure reader now returns a provisional family search-experience
+  counter, which the caller may reuse in the same engraving context.
+  Rhythmic feasibility ranks families first; previous uniquely supported
+  local family observations break ties. This is not a calibrated probability
+  or a style prior. No alternative family is skipped and no change is made to
+  musical scores; no speedup is claimed. The mark search does avoid expensive
+  accidental templates where there is no relevant residual ink.
+- The reader defaults to 32 decoder paths per rhythmic position instead of 12
+  (overrideable), reducing premature pruning in short measures.
+
+The regression suite includes original tests at multiple staff sizes and in
+both stem directions, disconnected beam rejection, unknown/dotted mark
+position, accidental versus hollow-lobe competition and unchanged semantic
+hypotheses under different family search ordering. These experiments do not
+establish score-wide accuracy. Next: improve connected-group and marker
+coverage, label independent authorized real-score references, then automatic
+measure boundaries, pitch/voice assignment and MusicXML export.

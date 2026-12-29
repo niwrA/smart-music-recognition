@@ -6,7 +6,7 @@ The approach is **prediction-driven and evidence-based**: musical knowledge guid
 
 ## Current status (experimental)
 
-The initial implementation finds five-line staff regions in rendered pages, groups visibly connected staves into systems, proposes contiguous document sections by system size, proposes barlines and filled notehead locations, and reports original image coordinates and template-match scores. A local opening reader now searches the predicted clef region at the staff start, proposes G/F clefs and stacked 4/4, then searches for stem-supported filled heads after the observed header. It retains unresolved prefix ink and later head hypotheses. It does NOT yet determine musical durations, pitches, key signatures, other meters/clefs, accidentals, voices, rests or export MusicXML. It is not a replacement for existing OMR applications yet.
+The initial implementation finds five-line staff regions in rendered pages, groups visibly connected staves into systems, proposes contiguous document sections by system size, proposes barlines and filled notehead locations, and reports original image coordinates and template-match scores. A local opening reader now searches the predicted clef region at the staff start, proposes G/F clefs and stacked 4/4, then searches for stem-supported filled heads after the observed header. It retains unresolved prefix ink and later head hypotheses. The CLI does NOT yet determine musical durations, pitches, key signatures, other meters/clefs, accidentals, voices, rests or export MusicXML. It is not a replacement for existing OMR applications yet.
 
 ### Experimental library components
 
@@ -14,12 +14,12 @@ The library now also contains independently testable research modules:
 
 - Bounded monophonic measure decoding with separate visual and musical scores, and filled-head/stem/flag evidence.
 - Score-local filled-head adaptation using independent prefix consensus and frozen training boundaries.
-- A versioned 42-symbol dictionary and document-scoped recognition profiles, including unresolved competing identities.
+- A versioned 42-symbol dictionary (1.4) and document-scoped recognition profiles, including unresolved competing identities.
 - Generic hollow-head hypotheses and geometric transfer from filled to hollow/whole notehead families. A reviewed hollow exemplar can refine a provisional outline model for subsequent searches.
 - Bounded ledger-line recovery over shared inter-staff space, preserving competing staff assignments. Conventional rectangular half/whole rest hypotheses with explicit whole-measure context for duration decoding.
-
 - Conventional quarter, eighth and sixteenth rest hypotheses from parametric shapes, with a shared hook family and competing duration alternatives.
 - Experimental sequential measure reader: bounded non-staff ink regions, context-ranked note/rest searches, residual ink checks, explicit unresolved regions and rhythmic backtracking. The caller must confirm measure boundaries and monophonic capacity.
+- Bidirectional isolated filled-head stems/flags, uniform one/two beam groups, isolated-note staccato/tenuto/accent, single augmentation dots and sharp/flat/natural hypotheses. A provisional search-experience counter can prioritize previously observed families without omitting competitors.
 
 These modules are experimental Python APIs, not yet integrated into the CLI's transcription path. They do not establish pitch, duration or complete score accuracy. See [recognition experiments](docs/recognition-experiments.md) for reproduction and limits.
 

@@ -17,6 +17,8 @@ class Hypothesis:
     step: int | None = None  # staff lattice coordinate, not absolute pitch
     accidental: str | None = None
     prior: float = 0.0  # separately authored, soft and bounded
+    articulations: tuple[str, ...] = ()
+    augmentation_dots: int = 0
 
     def __post_init__(self):
         if self.kind not in ("note", "rest") or self.duration <= 0:
@@ -25,6 +27,8 @@ class Hypothesis:
             raise ValueError("note needs staff step; rest must not have one")
         if not isfinite(self.evidence_score) or not 0 <= self.evidence_score <= 1:
             raise ValueError("evidence score must be within [0,1]")
+        if self.augmentation_dots not in (0,1):
+            raise ValueError("unsupported augmentation count")
         if not isfinite(self.prior) or abs(self.prior) > .25:
             raise ValueError("prior must be bounded within [-.25,.25]")
 

@@ -26,10 +26,10 @@ class DictionaryTest(unittest.TestCase):
         self.assertTrue(DICTIONARY_VERSION)
     def test_unknown_not_absent(self):
         p=RecognitionProfile(SCOPE)
-        self.assertEqual(row(p,"accidental.sharp")["encounter"],"not-encountered")
-        self.assertEqual(p.choose("accidental.sharp",RecognitionNeed(False),scope=SCOPE,
+        self.assertEqual(row(p,"accidental.double_sharp")["encounter"],"not-encountered")
+        self.assertEqual(p.choose("accidental.double_sharp",RecognitionNeed(False),scope=SCOPE,
             spacing=16,page=1,staff=1,start_x=100).kind,"not-requested")
-        self.assertEqual(p.choose("accidental.sharp",RecognitionNeed(True,"missing"),scope=SCOPE,
+        self.assertEqual(p.choose("accidental.double_sharp",RecognitionNeed(True,"missing"),scope=SCOPE,
             spacing=16,page=1,staff=1,start_x=100).kind,"unsupported")
     def test_detector_agreement_not_independent_or_reviewed(self):
         p=RecognitionProfile(SCOPE);a=observation(50)
