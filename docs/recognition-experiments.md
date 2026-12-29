@@ -13,7 +13,7 @@ manifest or imply a complete PDF-to-MusicXML conversion.
   agreeing filled-head examples, then freeze the training region. The
   adaptive result supplements the generic detector. Ambiguous consensus
   abstains; no self-training from later inference.
-- `symbol_dictionary.py` defines a vocabulary (version 1.4, 42 symbol
+- `symbol_dictionary.py` defines a vocabulary (version 1.5, 43 symbol
   types) and actual detector maturity. `recognition_profile.py` keeps
   typed, source-region evidence in a document/engraving/size scope.
   Encountering a candidate is not the same as verification or learning a
@@ -49,7 +49,7 @@ PYTHONPATH=src python tests/evaluate_auto_seed.py
 PYTHONPATH=src python tests/evaluate_mixed_shapes.py
 ```
 
-All 97 tests passed on the development machine before publication of this
+All 112 tests passed on the development machine before publication of this
 experiment, including the original project tests. Tests cover multiple
 geometric staff sizes, conflicting hypotheses, abstention, evidence scope,
 independent training and test regions, and reviewed exemplar calibration.
@@ -206,3 +206,57 @@ hypotheses under different family search ordering. These experiments do not
 establish score-wide accuracy. Next: improve connected-group and marker
 coverage, label independent authorized real-score references, then automatic
 measure boundaries, pitch/voice assignment and MusicXML export.
+
+
+## Relational recognition, pitch context and aligned evaluation
+
+- The beam model now tests each secondary connection independently of the
+  continuous primary beam. A full link attaches to both stems; a partial
+  hook must be attached to a particular stem and have bounded extent.
+  Record per-stem beam counts and each secondary edge. A single group may
+  contain eighth and sixteenth events. Third/staggered/mixed-voice and
+  cross-staff beams remain outside scope.
+- `relations.py` predicts a thin curved path between independently observed
+  notehead anchors. It searches only bounded neighboring anchors and requires
+  visible foreground/empty-space support across the path. Equal-step
+  adjacent notes yield competing tie/slur identities; unequal steps offer
+  slur only. No sustained note or pitch is invented. Same staff step does
+  not itself establish equal sounding pitch. Connection alternatives remain
+  unresolved in measure status, not silently emitted as a tie.
+- Conventional triplet detection requires a visible original-model digit
+  three and a predicted group bracket or an independently supported matching
+  beam. A bare digit is insufficient. Exactly three associated note
+  observations are transformed by 2/3 using rational durations. Other ratios,
+  nested or cross-bar tuplets and tied-note duration merging are not modeled.
+- Wide projection regions can preserve independently supported distinct note
+  centres even when no beam or arc is found. Group and mark envelopes are
+  checked jointly against remaining ink. Per-head mark neighborhoods overlap
+  so a nearby accidental is not cut at a midpoint; competing ownership
+  is unresolved. Existing note envelope masking is relaxed for a neighboring
+  accidental search when the previous note's flag envelope overlaps it.
+  The original source image is unchanged. Marking coverage remains partial.
+- `pitch_context.py` maps integer staff steps to spelled pitches using
+  supported G/F clefs. Explicit measure accidentals override a supplied key
+  signature. Unknown written alteration stays unknown; a blank bounded
+  signature region is only a candidate, not an asserted key or tonality.
+  Ordered sharps/flats are tested against both shape and pitch-class
+  sequence. The header reader recognizes a supported sequence before a
+  printed stacked 4/4; inherited signatures, clef changes, cancellations,
+  and other meters still need contextual integration. Caller supplies
+  confirmed contexts for pitch interpretation. Cross-bar ties and
+  transposing instrument semantics are not implemented.
+- `evaluation.py` reads an explicitly aligned, caller-authorized
+  score-partwise MusicXML measure and staff/voice stream. A deterministic
+  sequence alignment counts exact event matches, spelled pitch (including
+  rest identity), duration, substitutions, insertions, deletions, and
+  unknown pitches. It does not retrieve music or automatically choose
+  reference alignments. Chords/grace notes and ambiguous streams are rejected.
+  The comparator excludes articulation, tie/slur identity, polyphony and
+  source positioning; exact event matches do not establish full notation
+  accuracy. Independently labeled references must remain separate from
+  development/tuning inputs. Private score data and audit scripts are not
+  committed.
+
+All new fixtures are original geometric examples. Relation and pitch
+modules remain bounded experimental APIs, not a fully automatic
+PDF-to-MusicXML pipeline.

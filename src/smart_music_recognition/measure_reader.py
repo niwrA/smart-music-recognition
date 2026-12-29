@@ -16,6 +16,7 @@ from .block_rests import block_rest_candidates, rest_observation
 from .short_rests import short_rest_candidates, short_rest_observation
 from .beams import BeamGroup, beam_group
 from .marks import Mark, marks_for_head
+from .relations import Anchor, ArcEvidence, TupletEvidence, arc_candidates, triplet_candidate, triplet_observations
 from .predictive import Hypothesis, Observation, Result, decode_measure
 
 FAMILIES = {
@@ -69,6 +70,9 @@ class SearchStep:
     marks: tuple[Mark,...] = ()
     competing_marks: tuple[Mark,...] = ()
     competing_events: tuple[Evidence,...] = ()
+    arcs: tuple[ArcEvidence,...] = ()
+    tuplet: TupletEvidence | None = None
+    group_observations: tuple[Observation,...] = ()
 
 
 @dataclass(frozen=True)
@@ -236,19 +240,23 @@ def _marked_observation(obs, evidence, local, valid, start, y0, lo, hi, staff):
     cx=e.x;cy=e.detail.y if e.family=="filled" else e.detail.candidate.y
     marks,competing=marks_for_head(local[:,lo-start:hi-start],valid[:,lo-start:hi-start],
                                    lo,y0,staff,cx,cy,e.support_boxes)
+    marked,issue=_apply_marks(obs,marks,competing)
+    if issue:return obs,evidence,marks,competing,issue
+    updated=replace(e,support_boxes=e.support_boxes+tuple(m.box for m in marks))
+    return marked,[updated],marks,(),None
+
+
+def _apply_marks(obs,marks,competing):
     dots=[m for m in marks if m.symbol=="dot.augmentation"]
     accidentals=[m for m in marks if m.symbol.startswith("accidental.")]
     if competing or len(dots)>1 or len(accidentals)>1:
-        return obs,evidence,marks,competing,"competing-marks"
+        return obs,"competing-marks"
     articulation=tuple(sorted({m.symbol.split(".")[1] for m in marks if m.symbol.startswith("articulation.")}))
     hs=tuple(replace(h,duration=h.duration*Fraction(3,2) if dots else h.duration,
         evidence_score=min(h.evidence_score,*(m.score for m in marks)) if marks else h.evidence_score,
         accidental=accidentals[0].symbol.split(".")[1] if accidentals else h.accidental,
         articulations=articulation,augmentation_dots=len(dots)) for h in obs.alternatives)
-    # All accepted marks have independent visible evidence. Record source bounds
-    # and keep the original detector alternatives in the detail.
-    updated=replace(e,support_boxes=e.support_boxes+tuple(m.box for m in marks))
-    return replace(obs,alternatives=hs),[updated],marks,(),None
+    return replace(obs,alternatives=hs),None
 
 
 def _prefix_accidental(ev, unsupported, local, valid, start, y0, lo, hi, staff, index):
@@ -275,6 +283,83 @@ def _prefix_accidental(ev, unsupported, local, valid, start, y0, lo, hi, staff, 
            not (e.box[0]<=h.x<=e.box[2] and e.box[1]<=h.y<=e.box[3]) for h in unsupported):
         return None
     return obs,updated,marks,others
+
+
+def _relation_group(image,staff,a,b,local,valid,start,y0,lo,hi,capacity):
+    """Resolve wide regions from independent event centres and relation evidence."""
+    s=staff.spacing
+    beam=beam_group(image,staff,a,b)
+    if beam is not None:
+        obs=beam.observations
+        anchors=tuple(Anchor(o.id,d.x,d.y,d.step) for o,d in zip(obs,beam.stems))
+        supports=beam.support_boxes
+        base_evidence=()
+        unsupported=()
+        arcs=()
+    else:
+        ev,unsupported=_search(image,staff,a,b,("filled","hollow"),capacity,False)
+        if unsupported or not 2<=len(ev)<=5:return None
+        ev=sorted(ev,key=lambda e:e.x)
+        if any(q.x-p.x<1.15*s for p,q in zip(ev,ev[1:])):return None
+        obs=tuple(Observation(f"relation-{e.x}-{i}",e.x,e.alternatives) for i,e in enumerate(ev))
+        anchors=tuple(Anchor(o.id,e.x,e.detail.y if e.family=="filled" else e.detail.candidate.y,
+                        e.alternatives[0].step) for o,e in zip(obs,ev))
+        arcs=arc_candidates(image,staff,anchors)
+        supports=tuple(box for e in ev for box in e.support_boxes)
+        base_evidence=tuple(ev)
+    tuplet=triplet_candidate(image,staff,anchors,beam=beam) if len(anchors)==3 else None
+    # A projection window can join an accidental/ledger mark to a nearby
+    # event. Distinct supported centres are retained even without a relation;
+    # unexplained connecting ink still prevents a clean status.
+    related=beam is not None or bool(arcs) or tuplet is not None
+    # Keep ambiguous arc interpretations visible. The rhythmic candidate
+    # still exists; one cannot claim a fully resolved semantic reading.
+    issue=None
+    if any(len(q.alternatives)>1 for q in arcs):issue="ambiguous-connection"
+    if len({(q.start_id,q.end_id) for q in arcs})<len(arcs):issue="ambiguous-connection"
+    supports+=tuple(box for q in arcs for box in q.support_boxes)
+    if tuplet:supports+=tuplet.support_boxes
+    allmarks=[];allcompeting=[];out=[]
+    proposed=[]
+    for o,q in zip(obs,anchors):
+        # Overlap the predicted mark neighborhoods instead of truncating a
+        # preceding accidental at the geometric midpoint of adjacent heads.
+        left=max(lo,round(q.x-2.9*s));right=min(hi,round(q.x+2.0*s)+1)
+        mark_supports=supports
+        if beam is None:
+            # A previous note's broad flag search rectangle is not proof
+            # that all its ink is flag ink. Keep a competing accidental's
+            # predicted neighborhood visible instead of masking it away.
+            permit={e.detail.flag_box for e in base_evidence if e.family=="filled"
+                    and e.x<q.x and e.detail.flag_box[2]>=q.x-2.7*s
+                    and e.detail.flag_box[0]<=q.x-.8*s}
+            mark_supports=tuple(box for box in supports if box not in permit)
+        marks,competing=marks_for_head(local[:,left-start:right-start],
+            valid[:,left-start:right-start],left,y0,staff,q.x,q.y,mark_supports)
+        proposed.append((marks,competing))
+    # A mark claimed by two different anchors is unresolved, not counted
+    # twice. Keep both candidates in the trace and leave their duration alone.
+    def overlap(a,b):
+        x0,y0,x1,y1=a.box;u0,v0,u1,v1=b.box
+        area=max(0,min(x1,u1)-max(x0,u0))*max(0,min(y1,v1)-max(y0,v0))
+        return area>=.5*min((x1-x0)*(y1-y0),(u1-u0)*(v1-v0))
+    conflict=set()
+    for i,(marks,_) in enumerate(proposed):
+        for j in range(i+1,len(proposed)):
+            if any(overlap(a,b) for a in marks for b in proposed[j][0]):conflict.update((i,j))
+    for i,(o,(marks,competing)) in enumerate(zip(obs,proposed)):
+        if i in conflict:
+            out.append(o);allcompeting.extend(marks);issue="competing-mark-ownership";continue
+        new,problem=_apply_marks(o,marks,competing)
+        if problem:issue=problem
+        else:supports+=tuple(m.box for m in marks)
+        allmarks.extend(marks);allcompeting.extend(competing);out.append(new)
+    obs=triplet_observations(out,tuplet) if tuplet else tuple(out)
+    envelope=Evidence("beam" if beam else "relation",obs[0].x,(lo,y0,hi,y0+len(local)),
+                       (),beam if beam else arcs,supports)
+    residual=_residual(local,start,y0,lo,hi,(envelope,),s)
+    if residual>=max(2,round(.055*s*s)):issue="outside-beam-envelope" if beam else "outside-relation-envelope" if related else "connected-or-wide-ink"
+    return obs,beam,arcs,tuplet,tuple(allmarks),tuple(allcompeting),base_evidence+(envelope,),unsupported,residual,issue
 
 def read_measure(image, staff, start_x, end_x, capacity, *,
                  whole_measure_context=False, min_evidence=.55,
@@ -309,22 +394,20 @@ def read_measure(image, staff, start_x, end_x, capacity, *,
         a = max(start_x, lo-round(.9*s), (windows[i-1][1]+lo)//2 if i else start_x)
         b = min(end_x, hi+round(.9*s), (hi+windows[i+1][0])//2 if i+1<len(windows) else end_x)
         if hi-lo > 3.5*s:
-            group = beam_group(image, staff, a, b)
+            group=_relation_group(image,staff,a,b,local,valid,start_x,y0,lo,hi,cap)
             if group is None:
-                steps.append(SearchStep((lo, hi), before, (), (), (), None, "connected-or-wide-ink"))
-                remaining = set()
+                steps.append(SearchStep((lo,hi),before,(),(),(),None,"connected-or-wide-ink"))
+                remaining=set()
                 continue
-            envelope = Evidence("beam", group.observations[0].x, (lo,y0,hi,y0+len(local)),
-                                (), group, group.support_boxes)
-            residual = _residual(local,start_x,y0,lo,hi,(envelope,),s)
-            issue = "outside-beam-envelope" if residual >= max(2,round(.055*s*s)) else None
-            observations.extend(group.observations)
-            for o in group.observations:
-                remaining = {r-h.duration for r in remaining for h in o.alternatives
-                             if h.duration<=r and h.evidence_score>=min_evidence}
+            obs_group,beam,arcs,tuplet,marks,competing,ev,unsupported,residual,issue=group
+            observations.extend(obs_group)
+            for o in obs_group:
+                remaining={r-h.duration for r in remaining for h in o.alternatives
+                           if h.duration<=r and h.evidence_score>=min_evidence}
             if issue:remaining=set()
-            elif group.observations:experience=experience.record("filled")
-            steps.append(SearchStep((lo,hi),before,("beam",),(envelope,),(),None,issue,residual,group))
+            elif beam:experience=experience.record("filled")
+            steps.append(SearchStep((lo,hi),before,("beam" if beam else "relation" if arcs or tuplet else "multi-centre",),ev,tuple(unsupported),
+                None,issue,residual,beam,marks,competing,arcs=arcs,tuplet=tuplet,group_observations=obs_group))
             continue
         ev, unsupported = _search(image, staff, a, b, order, cap, whole)
         obs, issue = _combine(ev, unsupported, s, i)

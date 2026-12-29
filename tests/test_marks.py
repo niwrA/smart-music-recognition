@@ -68,3 +68,10 @@ class MarkTests(unittest.TestCase):
         st=detect_staffs(im)[0];r=read_measure(im,st,st.left,st.right+1,2)
         self.assertEqual(r.status,"unresolved-image-evidence")
         self.assertTrue(all(h.augmentation_dots==0 for o in r.observations for h in o.alternatives))
+
+    def test_multiple_articulations_share_event(self):
+        im=marked("tenuto");d=ImageDraw.Draw(im);s=16;x=6*s;y=round(8.5*s)
+        d.ellipse((x-2,y+round(1.95*s)-2,x+2,y+round(1.95*s)+2),fill=0)
+        st=detect_staffs(im)[0];r=read_measure(im,st,st.left,st.right+1,2)
+        self.assertEqual(r.status,"complete-candidate")
+        self.assertEqual(r.decoding.best_complete.events[0].hypothesis.articulations,("staccato","tenuto"))

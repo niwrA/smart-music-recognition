@@ -14,12 +14,13 @@ The library now also contains independently testable research modules:
 
 - Bounded monophonic measure decoding with separate visual and musical scores, and filled-head/stem/flag evidence.
 - Score-local filled-head adaptation using independent prefix consensus and frozen training boundaries.
-- A versioned 42-symbol dictionary (1.4) and document-scoped recognition profiles, including unresolved competing identities.
+- A versioned 43-symbol dictionary (1.5) and document-scoped recognition profiles, including unresolved competing identities.
 - Generic hollow-head hypotheses and geometric transfer from filled to hollow/whole notehead families. A reviewed hollow exemplar can refine a provisional outline model for subsequent searches.
 - Bounded ledger-line recovery over shared inter-staff space, preserving competing staff assignments. Conventional rectangular half/whole rest hypotheses with explicit whole-measure context for duration decoding.
 - Conventional quarter, eighth and sixteenth rest hypotheses from parametric shapes, with a shared hook family and competing duration alternatives.
 - Experimental sequential measure reader: bounded non-staff ink regions, context-ranked note/rest searches, residual ink checks, explicit unresolved regions and rhythmic backtracking. The caller must confirm measure boundaries and monophonic capacity.
-- Bidirectional isolated filled-head stems/flags, uniform one/two beam groups, isolated-note staccato/tenuto/accent, single augmentation dots and sharp/flat/natural hypotheses. A provisional search-experience counter can prioritize previously observed families without omitting competitors.
+- Bidirectional isolated filled-head stems/flags, mixed one/two beam groups with partial hooks, isolated-note staccato/tenuto/accent, single augmentation dots and sharp/flat/natural hypotheses. A provisional search-experience counter can prioritize previously observed families without omitting competitors.
+- Relational arc and conventional triplet candidates, multiple event markings and independent note centres inside wide ink regions. Ordered sharp/flat header hypotheses and clef-relative pitch mapping with explicit key/accidental scope. An event-level comparator accepts authorized, explicitly aligned MusicXML references.
 
 These modules are experimental Python APIs, not yet integrated into the CLI's transcription path. They do not establish pitch, duration or complete score accuracy. See [recognition experiments](docs/recognition-experiments.md) for reproduction and limits.
 

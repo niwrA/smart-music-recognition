@@ -39,12 +39,14 @@ def _accidental_model(s, kind, sx, sy, weight):
     return np.asarray(im)>0
 
 
-def _accidentals(residual,valid,x0,y0,head_x,head_y,s):
+def _accidentals(residual,valid,x0,y0,head_x,head_y,s,*,centers_x=None,centers_y=None):
     """Compare bounded left-of-head shapes against both ink and empty space."""
     hx,hy=round(.85*s),round(1.75*s)
     tolerance=max(1,round(.065*s))
     near=ndi.binary_dilation(residual,iterations=tolerance)&valid
     choices={}
+    xs=tuple(centers_x) if centers_x is not None else range(round(head_x-2.25*s),round(head_x-1.0*s)+1,max(1,round(.08*s)))
+    ys=tuple(centers_y) if centers_y is not None else range(round(head_y-.17*s),round(head_y+.17*s)+1,max(1,round(.08*s)))
     for kind in ("sharp","natural","flat"):
         for sx,sy,weight in product((.9,1.1),(.9,1.1),(.85,1.15)):
             p=_accidental_model(s,kind,sx,sy,weight)
@@ -53,8 +55,8 @@ def _accidentals(residual,valid,x0,y0,head_x,head_y,s):
             margin=max(1,round(.12*s))
             around=np.zeros_like(p)
             around[max(0,c-margin):d+margin,max(0,a-margin):b+margin]=True
-            for x in range(round(head_x-2.25*s),round(head_x-1.0*s)+1,max(1,round(.08*s))):
-                for y in range(round(head_y-.17*s),round(head_y+.17*s)+1,max(1,round(.08*s))):
+            for x in xs:
+                for y in ys:
                     l=x-x0-hx;t=y-y0-hy;r=l+p.shape[1];bt=t+p.shape[0]
                     if l<0 or t<0 or r>residual.shape[1] or bt>residual.shape[0]:continue
                     v=valid[t:bt,l:r];expected=p&v

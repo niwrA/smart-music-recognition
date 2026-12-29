@@ -6,7 +6,7 @@ templates, musical passages or a claim that every type has a detector.
 from dataclasses import dataclass
 from types import MappingProxyType
 
-DICTIONARY_VERSION = "1.4"
+DICTIONARY_VERSION = "1.5"
 
 
 @dataclass(frozen=True)
@@ -35,7 +35,7 @@ DEFINITIONS = (
     _symbol("flag.eighth","rhythm","duration-component","One curved appendage at free stem end",("stem",),"bidirectional-stem-hypothesis"),
     _symbol("flag.sixteenth","rhythm","duration-component","Two appendages at free stem end",("stem",)),
     _symbol("flag.thirty_second","rhythm","duration-component","Three appendages at free stem end",("stem",)),
-    _symbol("beam","rhythm","duration-component","Thick line joining stem ends; count and slope matter",("multiple-stems",),"uniform-beam-hypothesis"),
+    _symbol("beam","rhythm","duration-component","Thick line joining stem ends; count and slope matter",("multiple-stems",),"linked-and-hook-beam-hypothesis"),
     _symbol("dot.augmentation","rhythm","duration-modifier","Small dot to right of event; staff-relative location",("notehead","rest"),"isolated-note-mark-hypothesis"),
     _symbol("rest.whole","rest","silent-duration","Small block suspended from a staff line",("event","measure"),"block-rest-hypothesis"),
     _symbol("rest.half","rest","silent-duration","Small block resting on a staff line",("event",),"block-rest-hypothesis"),
@@ -49,6 +49,7 @@ DEFINITIONS = (
     _symbol("accidental.natural","accidental","pitch-modifier","Two offset uprights joined by short strokes",("key-signature","before-notehead"),"isolated-note-mark-hypothesis"),
     _symbol("accidental.double_sharp","accidental","pitch-modifier","Cross-shaped glyph with widened ends",("before-notehead",)),
     _symbol("accidental.double_flat","accidental","pitch-modifier","Two adjacent flat shapes",("before-notehead",)),
+    _symbol("key.signature","key","pitch-context","Ordered sharp or flat glyphs in the header",("after-clef","before-meter"),"ordered-key-hypothesis"),
     _symbol("meter.4_4","meter","meter-hypothesis","Two vertically aligned digit-four forms",("after-clef","after-key-signature","meter-change"),"opening-hypothesis"),
     _symbol("meter.digit","meter","meter-component","Digit geometry; placement in numerator or denominator",("meter",)),
     _symbol("meter.common","meter","meter-hypothesis","Open C-like form centred on staff",("after-clef","after-key-signature","meter-change")),
@@ -57,9 +58,9 @@ DEFINITIONS = (
     _symbol("barline.double","structure","section-boundary","Two adjacent vertical strokes",("measure-boundary",)),
     _symbol("barline.repeat","structure","repeat-boundary","Paired dots beside vertical strokes",("measure-boundary",)),
     _symbol("ledger.line","structure","pitch-reference","Short horizontal stroke beyond staff",("notehead",),"ledger-chain-hypothesis"),
-    _symbol("tie","connection","sustain","Arc between same-pitch events",("notehead","next-event")),
-    _symbol("slur","connection","phrasing","Arc spanning events; compare tie alternatives",("multiple-events",)),
-    _symbol("tuplet.number","rhythm","grouping","Digit or digits adjacent to group/bracket",("rhythmic-group",)),
+    _symbol("tie","connection","sustain","Arc between same-pitch events",("notehead","next-event"),"arc-identity-alternative"),
+    _symbol("slur","connection","phrasing","Arc spanning events; compare tie alternatives",("multiple-events",),"arc-identity-alternative"),
+    _symbol("tuplet.number","rhythm","grouping","Digit or digits adjacent to group/bracket",("rhythmic-group",),"bounded-triplet-hypothesis"),
     _symbol("articulation.staccato","articulation","performance-modifier","Small dot above or below head",("notehead",),"isolated-note-mark-hypothesis"),
     _symbol("articulation.accent","articulation","performance-modifier","Wedge above or below event",("event",),"isolated-note-mark-hypothesis"),
     _symbol("articulation.tenuto","articulation","performance-modifier","Short horizontal stroke above or below event",("event",),"isolated-note-mark-hypothesis"),

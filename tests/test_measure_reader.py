@@ -99,6 +99,7 @@ class MeasureReaderTests(unittest.TestCase):
         r=self.read(im,4)
         self.assertEqual(r.status,"unresolved-image-evidence")
         self.assertTrue(any(q.issue=="connected-or-wide-ink" for q in r.steps))
+        self.assertEqual(len(r.observations),2) # independently supported notes survive the unknown connector
 
     def test_attached_x_unknown_ink_prevents_clean_status(self):
         im=mixed(("quarter-note",))

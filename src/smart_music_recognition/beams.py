@@ -1,7 +1,7 @@
 """Conventional full beam groups, validated between independently found stems.
 
-For now support uniform one/two continuous beams on same-side stems. Partial,
-mixed, cross-staff, grace and overlapping voice beams remain unresolved.
+Support a continuous primary and secondary full links or short anchored hooks.
+Cross-staff, grace, three-beam and overlapping voice groups remain unresolved.
 """
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -18,6 +18,9 @@ class BeamGroup:
     coverage: tuple[float,...]
     observations: tuple[Observation,...]
     support_boxes: tuple[tuple[int,int,int,int],...]
+    stem_counts: tuple[int,...] = ()
+    # Each edge records secondary link, left/right hook, or none.
+    secondary_edges: tuple[str,...] = ()
 
 
 def beam_group(image, staff, start_x, end_x):
@@ -37,44 +40,76 @@ def beam_group(image, staff, start_x, end_x):
     for line in staff.lines_y:
         for y in range(max(0,round(line-.13*s)),min(len(valid),round(line+.13*s)+1)):
             if ink[y,staff.left:staff.right+1].mean()>=.65:valid[y]=False
-    counts=[];qualities=[];boxes=[]
-    for a,b in zip(stems,stems[1:]):
+    counts=[1]*len(stems);qualities=[];boxes=[];edges=[]
+    for i,(a,b) in enumerate(zip(stems,stems[1:])):
         if abs(b.stem_tip-a.stem_tip)>.45*(b.stem_x-a.stem_x):return None
         xs=np.arange(a.stem_x,b.stem_x+1)
         if len(xs)<s:return None
         ys=np.linspace(a.stem_tip,b.stem_tip,len(xs))
         interior=(xs>a.stem_x+.25*s)&(xs<b.stem_x-.25*s)
-        def band(offset):
+        def hits(offset):
             centres=ys-direction*offset*s
             # A beam must have continuous, thick nonstaff ink, not a hairline.
-            hits=[]
-            for x,y in zip(xs[interior],centres[interior]):
+            out=[]
+            for x,y in zip(xs,centres):
                 lo=max(0,round(y-.17*s));hi=min(len(valid),round(y+.17*s)+1)
-                hits.append(int((ink[lo:hi,x]&valid[lo:hi]).sum())>=max(2,round(.16*s)))
-            return float(np.mean(hits)) if hits else 0.
+                out.append(int((ink[lo:hi,x]&valid[lo:hi]).sum())>=max(2,round(.16*s)))
+            return np.array(out,bool)
+        def band(offset):
+            h=hits(offset)[interior]
+            return float(h.mean()) if len(h) else 0.
         primary=max((band(o),o) for o in (.08,.16,.24))
         if primary[0]<.86:return None
-        # A second continuous stripe toward the heads, with white separation.
         secondary=max((band(o),o) for o in (.52,.64,.76,.88))
         third=max(band(o) for o in (1.05,1.20,1.35))
         if third>.35:return None
+        segments=[(primary[1],0,len(xs))]
+        quality=primary[0]
         if secondary[0]>=.86:
             gap=band((primary[1]+secondary[1])/2)
             if gap>.35:return None
-            count=2;offsets=(primary[1],secondary[1]);quality=min(primary[0],secondary[0])
-        elif secondary[0]>.25:return None
-        else:count=1;offsets=(primary[1],);quality=primary[0]
-        counts.append(count);qualities.append(quality)
-        for offset in offsets:
-            for x,y in zip(xs,ys-direction*offset*s):
+            counts[i]=counts[i+1]=2
+            segments.append((secondary[1],0,len(xs)))
+            quality=min(quality,secondary[0]);edges.append("link")
+        else:
+            # Partial second beam must extend from a stem. Ignore the thin
+            # stem itself; require a contiguous thick stripe into the gap.
+            candidates=[]
+            for off in (.52,.64,.76,.88):
+                h=hits(off)&interior
+                pos=np.flatnonzero(h)
+                if not len(pos):continue
+                runs=np.split(pos,np.flatnonzero(np.diff(pos)>1)+1)
+                selected=[];bad=False
+                for run in runs:
+                    if len(run)<max(2,round(.12*s)):continue
+                    l=int(run[0]);r=int(run[-1])+1
+                    left=l<=.45*s;right=len(xs)-r<=.45*s
+                    if left==right or not .42*s<=len(run)<=1.65*s:
+                        bad=True;break
+                    g=hits((primary[1]+off)/2)[l:r]
+                    if g.mean()>.35:bad=True;break
+                    selected.append(("left" if left else "right",0 if left else l,r if left else len(xs)))
+                if not bad and selected and len({v[0] for v in selected})==len(selected):
+                    explained=sum(r-l for _,l,r in selected)
+                    candidates.append((explained,off,selected))
+            if candidates:
+                _,off,hooks=max(candidates,key=lambda v:v[0])
+                for side,l,r in hooks:
+                    counts[i if side=="left" else i+1]=2
+                    segments.append((off,l,r))
+                edges.append("+".join(v[0] for v in hooks))
+            elif secondary[0]>.25:return None
+            else:edges.append("none")
+        qualities.append(quality)
+        for offset,l,r in segments:
+            for x,y in zip(xs[l:r],(ys-direction*offset*s)[l:r]):
                 boxes.append((int(x),round(y-.25*s),int(x)+1,round(y+.25*s)+1))
-    if len(set(counts))!=1:return None
-    count=counts[0]
-    duration=Fraction(1,2**(count-1))
+    count=max(counts)
     score=min(qualities)
     obs=tuple(Observation(f"beam-head-{d.x}-{d.y}",d.x,
-        (Hypothesis("note",duration,min(score,d.head_score),d.step),)) for d in stems)
+        (Hypothesis("note",Fraction(1,2**(n-1)),min(score,d.head_score),d.step),)) for d,n in zip(stems,counts))
     for d in stems:
         boxes.extend(((round(d.x-.8*s),round(d.y-.6*s),round(d.x+.8*s)+1,round(d.y+.6*s)+1),
                       (round(d.stem_x-.18*s),d.stem_span[0],round(d.stem_x+.18*s)+1,d.stem_span[1])))
-    return BeamGroup(stems,count,tuple(qualities),obs,tuple(boxes))
+    return BeamGroup(stems,count,tuple(qualities),obs,tuple(boxes),tuple(counts),tuple(edges))
