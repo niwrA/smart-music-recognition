@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Experimental direct vector staff and paired-barline evidence, keeping source rule IDs and abstaining on overlapping lattices.
 - Experimental native-pixel filled/open head matching with independent line and dark-ink calibration, bounded capture-model alternatives, staff-only rejection, and original generated comparison fixtures.
 - Experimental local geometry tracking with independent five-line seeds, evidence-constrained predictive extension, observed-span trimming, and reversible staff-local rectification. Tests include curved and low-resolution original geometric fixtures, coordinate round trips and negative controls.
 - Ordered flat-signature geometry for close engraved flats; rest/hollow-first continuation anchors and independently scoped grand-staff continuation. Context propagation across unread systems remains conservative.
