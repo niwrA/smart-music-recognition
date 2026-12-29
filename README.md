@@ -18,6 +18,8 @@ The library now also contains independently testable research modules:
 - Generic hollow-head hypotheses and geometric transfer from filled to hollow/whole notehead families. A reviewed hollow exemplar can refine a provisional outline model for subsequent searches.
 - Bounded ledger-line recovery over shared inter-staff space, preserving competing staff assignments. Conventional rectangular half/whole rest hypotheses with explicit whole-measure context for duration decoding.
 
+- Conventional quarter, eighth and sixteenth rest hypotheses from parametric shapes, with a shared hook family and competing duration alternatives.
+
 These modules are experimental Python APIs, not yet integrated into the CLI's transcription path. They do not establish pitch, duration or complete score accuracy. See [recognition experiments](docs/recognition-experiments.md) for reproduction and limits.
 
 ## Run locally
@@ -40,6 +42,7 @@ The output contains a JSON manifest (schema version 3) and staff images cropped 
 - Recover digital PDF evidence without unnecessarily rasterizing it where extraction is authorized.
 - Predict possible next events from an explicit state: clef, meter, rhythmic position, voices and preceding evidence.
 - Search for the shapes and relationships predicted by each hypothesis, retain alternatives, and reconsider earlier decisions.
+- Later: estimate a local staff-relative coordinate transform for tilted, curved and perspective-distorted scans or photos; preserve raw source coordinates and uncertainty.
 - Align evidence across parts and systems, distinguish notation constraints from genre priors, and keep source provenance.
 - Evaluate against independent, verified reference transcriptions and established converters, with held-out data and per-symbol metrics.
 - Provide interchangeable recognition and musical-knowledge components for other applications; support local CPU inference first.

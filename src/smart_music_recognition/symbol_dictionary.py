@@ -6,7 +6,7 @@ templates, musical passages or a claim that every type has a detector.
 from dataclasses import dataclass
 from types import MappingProxyType
 
-DICTIONARY_VERSION = "1.2"
+DICTIONARY_VERSION = "1.3"
 
 
 @dataclass(frozen=True)
@@ -39,9 +39,9 @@ DEFINITIONS = (
     _symbol("dot.augmentation","rhythm","duration-modifier","Small dot to right of event; staff-relative location",("notehead","rest")),
     _symbol("rest.whole","rest","silent-duration","Small block suspended from a staff line",("event","measure"),"block-rest-hypothesis"),
     _symbol("rest.half","rest","silent-duration","Small block resting on a staff line",("event",),"block-rest-hypothesis"),
-    _symbol("rest.quarter","rest","silent-duration","Angular descending stroke with hooked lower region",("event",)),
-    _symbol("rest.eighth","rest","silent-duration","Small upper hook and descending diagonal stem",("event",)),
-    _symbol("rest.sixteenth","rest","silent-duration","Two hooks and descending diagonal stem",("event",)),
+    _symbol("rest.quarter","rest","silent-duration","Angular descending stroke with hooked lower region",("event",),"short-rest-hypothesis"),
+    _symbol("rest.eighth","rest","silent-duration","Small upper hook and descending diagonal stem",("event",),"short-rest-hypothesis"),
+    _symbol("rest.sixteenth","rest","silent-duration","Two hooks and descending diagonal stem",("event",),"short-rest-hypothesis"),
     _symbol("rest.thirty_second","rest","silent-duration","Three hooks and descending diagonal stem",("event",)),
     _symbol("rest.multimeasure","rest","silent-duration","Horizontal block/bar with count text",("measure",)),
     _symbol("accidental.sharp","accidental","pitch-modifier","Two near-vertical and two crossing strokes",("key-signature","before-notehead")),

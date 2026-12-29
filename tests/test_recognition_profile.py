@@ -21,7 +21,7 @@ class DictionaryTest(unittest.TestCase):
     def test_vocabulary_does_not_claim_unsupported_recognition(self):
         self.assertEqual(len(set(DICTIONARY)),len(DICTIONARY))
         self.assertGreaterEqual(len(by_family("rest")),6)
-        self.assertEqual(DICTIONARY["rest.quarter"].recognition,"planned")
+        self.assertEqual(DICTIONARY["rest.thirty_second"].recognition,"planned")
         self.assertEqual(DICTIONARY["notehead.filled"].adaptation,"consensus-shape")
         self.assertTrue(DICTIONARY_VERSION)
     def test_unknown_not_absent(self):

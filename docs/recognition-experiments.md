@@ -49,7 +49,7 @@ PYTHONPATH=src python tests/evaluate_auto_seed.py
 PYTHONPATH=src python tests/evaluate_mixed_shapes.py
 ```
 
-All 73 tests passed on the development machine before publication of this
+All 77 tests passed on the development machine before publication of this
 experiment, including the original project tests. Tests cover multiple
 geometric staff sizes, conflicting hypotheses, abstention, evidence scope,
 independent training and test regions, and reviewed exemplar calibration.
@@ -94,5 +94,46 @@ missing ledger-chain evidence, competing ownership, and both block-rest shapes
 at three staff sizes. Further tests verify whole-measure semantics and
 profile recording. No end-to-end automatic measure recognition is claimed.
 
-Next: shorter rests and context-guided event search, then independent annotated
-benchmark and end-to-end evaluation.
+## Short-rest family
+
+The bounded conventional-position detector tests an original angular quarter-rest
+model and a shared diagonal-stem model with one or two curved hooks for eighth
+and sixteenth rests. A small bank of width, height and stroke variants is matched
+against observable ink; extended staff-line rows are excluded from evidence.
+Both expected foreground support and the proportion of explained local ink are
+required. Competing symbol identities remain available; the decoder adapter
+requires overlapping source boxes before treating them as one event. Profile
+observations record predicted bounds, not measured glyph geometry. Scores are
+heuristics rather than probabilities. The detector assumes conventional central
+rest placement; overlapping voices, dots and more hooks are not yet handled.
+
+Independent original geometric fixtures at three staff sizes exercise the
+three rest types, negative controls, bounded search, profile recording and
+duration alternatives. This is not a measured real-score accuracy result.
+
+## Future: staff-relative scan and photo distortion
+
+The prediction model should not assume straight, equally spaced horizontal
+staff lines. Track the five line trajectories jointly as functions of position,
+estimate local spacing, tangent and confidence, and interpolate staff-relative
+vertical coordinates between adjacent lines. A local coordinate map can also
+account for horizontal scale, shear and rotation when there is sufficient
+evidence. For page-wide perspective, use a global mapping first; for curved
+paper or local deformation, refine using staff trajectories. Staff lines are
+a strong vertical reference but do not alone identify arbitrary horizontal warp.
+
+Two equivalent strategies are worth testing: normalize only the candidate
+patch into staff coordinates, or warp the predicted symbol into source
+coordinates and test it directly. Keep transform evidence and its uncertainty
+separate from symbol and musical evidence. Preserve original pixel coordinates
+and inverse mappings for audit; avoid silent geometric corrections in
+low-confidence regions. Use the same recognition profile in normalized
+coordinates, with tests for known synthetic rotation, anisotropic scale,
+perspective and smooth curvature, plus independent authorized scanned pages.
+Compare recognition with and without correction before adopting it.
+
+Current detectors assume approximately horizontal staffs; this is a design
+direction, not implemented distortion support.
+
+Next: context-guided event search, then independent annotated benchmark and
+end-to-end evaluation.

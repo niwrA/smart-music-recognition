@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Parametric short-rest hypotheses (quarter, eighth, sixteenth), shared hook geometry, profile observations and exclusive decoder alternatives; symbol dictionary 1.3. Document future staff-relative scan distortion handling.
 - Bounded high/low ledger-note recovery and unresolved alternative staff assignments in shared gaps. Conventional half/whole block-rest evidence and opt-in whole-measure interpretation; symbol dictionary 1.2.
 - Experimental bounded predictive monophonic decoding and simple visual measure evidence.
 - Score-local independent filled-head consensus and adaptive searches; versioned musical symbol dictionary and scoped recognition profiles.
