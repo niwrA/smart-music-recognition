@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Cross-staff mixed eighth/sixteenth chains with independently supported primary and secondary full links on either side, consistent beam paths and exact per-stem duration.
+- Polyphonic MusicXML comparison with explicit alignment/voice mapping, exact event and note memberships, and independent real-score validation protocol.
 - Inward cross-staff stem evidence and continuous primary-beam groups; exact single-voice rhythmic decoding preserves staff-relative pitch. Retain the cross-staff reading separately on connected paired measure intervals.
 - Displaced-second filled chords: conventional and opposite-side head attachment, alternating consecutive steps, context-gated weak-head recovery and independent beam membership.
 - Direction-specific shared-head stem graph nodes: one or both voices can participate in separate beam chains with independent rhythmic durations and preserved shared physical evidence.

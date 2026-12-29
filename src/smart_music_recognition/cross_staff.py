@@ -1,4 +1,4 @@
-"""Bounded cross-staff primary-beam evidence and one-voice interpretation.
+"""Bounded cross-staff primary/secondary full-beam evidence and one-voice interpretation.
 
 A staff is a pitch coordinate system, not a voice identity. Only
 independently detected filled heads and continuous stems ending in the
@@ -35,6 +35,8 @@ class CrossStaffBeam:
     members: tuple[CrossStaffStem,...]
     coverage: tuple[float,...]
     support_boxes: tuple[tuple[int,int,int,int],...]
+    stem_counts: tuple[int,...] = ()
+    secondary_edges: tuple[str,...] = ()
 
 @dataclass(frozen=True)
 class CrossStaffRead:
@@ -65,31 +67,98 @@ def _inward_stem(ink,h,direction,s,top,bottom,start,end):
     return InwardStem(h.x,h.y,x,candidates[x],direction)
 
 
-def _link(ink,a,b,s,top,bottom):
-    """Single thick primary stripe through the two observed tips."""
+@dataclass(frozen=True)
+class BeamLink:
+    centres: tuple[float,float]
+    coverage: float
+    secondary: tuple[int,...]  # endpoints supported by a second stripe
+    boxes: tuple[tuple[int,int,int,int],...]
+    secondary_edge: str
+    tip_supported: tuple[bool,bool]
+
+
+def _links(ink,a,b,s,top,bottom):
+    """Independent primary/secondary band hypotheses between two stems.
+
+    A stem can terminate at the primary stripe or at a secondary stripe
+    farther from its head. Test both geometries, rather than assuming
+    opposite-direction tips all lie on the same side of one beam.
+    """
     a,b=a.stem,b.stem
-    if not 1.15*s<=b.x-a.x<=7*s or not 1.05*s<=b.stem_x-a.stem_x<=8*s:return None
-    # Inward-facing stems terminate at opposing edges of the beam.
+    if not 1.15*s<=b.x-a.x<=7*s or not 1.05*s<=b.stem_x-a.stem_x<=8*s:return ()
     ya=a.stem_tip-a.direction*.16*s;yb=b.stem_tip-b.direction*.16*s
-    if abs(yb-ya)>.30*(b.stem_x-a.stem_x):return None
-    xs=np.arange(a.stem_x,b.stem_x+1);ys=np.linspace(ya,yb,len(xs))
+    xs=np.arange(a.stem_x,b.stem_x+1)
     interior=(xs>a.stem_x+.25*s)&(xs<b.stem_x-.25*s)
-    if not interior.any() or min(ys)<top+.3*s or max(ys)>bottom-.3*s:return None
-    def band(offset):
-        hits=[]
-        for x,y in zip(xs,ys+offset*s):
-            lo=max(0,round(y-.17*s));hi=min(len(ink),round(y+.17*s)+1)
-            hits.append(int(ink[lo:hi,x].sum())>=max(2,round(.16*s)))
-        return float(np.array(hits)[interior].mean())
-    score,offset=max(((band(o),o) for o in (-.08,0,.08)),key=lambda t:(t[0],-abs(t[1])))
-    if score<.86:return None
-    # Secondary beams/hooks on either side cannot be read as eighths.
-    if max(band(offset+o) for o in (-.80,-.65,-.50,.50,.65,.80))>.25:return None
-    boxes=tuple((int(x),round(y-.28*s),int(x)+1,round(y+.28*s)+1) for x,y in zip(xs,ys+offset*s))
-    return score,boxes
+    if not interior.any():return ()
+    out=[]
+    def attaches(d,y):
+        return d.stem_span[0]-.20*s<=y<=d.stem_span[1]+.20*s
+    for ca in (ya,ya-a.direction*.65*s):
+        for cb in (yb,yb-b.direction*.65*s):
+            if abs(cb-ca)>.30*(b.stem_x-a.stem_x):continue
+            ys=np.linspace(ca,cb,len(xs))
+            if min(ys)<top+.3*s or max(ys)>bottom-.3*s:continue
+            def hits(offset,wide=.17):
+                bits=[]
+                for x,y in zip(xs,ys+offset*s):
+                    lo=max(0,round(y-wide*s));hi=min(len(ink),round(y+wide*s)+1)
+                    bits.append(int(ink[lo:hi,x].sum())>=max(2,round(.16*s)))
+                return np.array(bits,bool)
+            def band(offset):return float(hits(offset)[interior].mean())
+            score,offset=max(((band(o),o) for o in (-.08,0,.08)),key=lambda t:(t[0],-abs(t[1])))
+            if score<.86 or not attaches(a,ca+offset*s) or not attaches(b,cb+offset*s):continue
+            def gap(o):
+                bits=[]
+                for x,y in zip(xs,ys+(offset+o)*s):
+                    lo=max(0,round(y-.08*s));hi=min(len(ink),round(y+.08*s)+1)
+                    bits.append(bool(ink[lo:hi,x].any()))
+                return np.array(bits,bool)
+            second=[]
+            for side in (-1,1):
+                quality,off=max(((band(offset+side*v),side*v) for v in (.58,.65,.73,.80)),key=lambda t:t[0])
+                if quality>=.86 and gap(off/2)[interior].mean()<=.35:
+                    if not attaches(a,ca+(offset+off)*s) or not attaches(b,cb+(offset+off)*s):break
+                    second.append((quality,off))
+                elif quality>.25:break
+            else:
+                if len(second)>1:continue
+                if max(band(offset+v) for v in (-1.35,-1.20,1.20,1.35))>.25:continue
+                # Record tip support on this link; a neighbouring link may
+                # support the other stripe at a mixed-duration boundary.
+                offsets=[offset]+[offset+q[1] for q in second]
+                tip_supported=tuple(min(abs(d.stem_tip-d.direction*.16*s-(c+o*s)) for o in offsets)<=.26*s
+                                    for d,c in ((a,ca),(b,cb)))
+                boxes=tuple((int(x),round(y-.28*s),int(x)+1,round(y+.28*s)+1)
+                            for o in offsets for x,y in zip(xs,ys+o*s))
+                out.append(BeamLink((ca+offset*s,cb+offset*s),min([score]+[q[0] for q in second]),
+                                    (0,1) if second else (),boxes,"link" if second else "none",tip_supported))
+    return tuple(out)
+
+
+def _resolve_links(edges,s):
+    # Keep a geometrically consistent primary stripe through the chain.
+    # Alternative stripe labels are harmless only when they entail the
+    # same durations. Meter never chooses between conflicting durations.
+    paths=[()]
+    for alternatives in edges:
+        paths=[p+(a,) for p in paths for a in alternatives
+               if not p or abs(p[-1].centres[1]-a.centres[0])<=.24*s]
+        if not paths or len(paths)>128:return None
+    paths=[p for p in paths if p[0].tip_supported[0] and p[-1].tip_supported[1]
+           and all(a.tip_supported[1] or b.tip_supported[0] for a,b in zip(p,p[1:]))]
+    if not paths:return None
+    def counts(p):
+        cs=[1]*(len(p)+1)
+        for i,a in enumerate(p):
+            for j in a.secondary:cs[i+j]=2
+        return tuple(cs)
+    if len({counts(p) for p in paths})!=1:return None
+    best=max(paths,key=lambda p:min(a.coverage for a in p))
+    return best,counts(best)
+
 
 def read_cross_staff_measure(image,upper,lower,start,end,capacity):
-    """Candidate for a single voice entirely made of cross-staff eighth groups.
+    """Candidate for a single voice entirely made of cross-staff eighth/sixteenth groups.
 
     The caller supplies the paired-staff interval and capacity. Full
     coverage of both staff bands and their gap is checked; unrelated
@@ -119,34 +188,39 @@ def read_cross_staff_measure(image,upper,lower,start,end,capacity):
                 nodes.append(CrossStaffStem(number,h,chosen))
             else:issues.append((h.x,h.x+1,"unsupported-or-competing-cross-staff-stem"))
     nodes.sort(key=lambda n:(n.head.x,n.head.y))
-    groups=[];chain=[];qualities=[];boxes=[]
+    groups=[];chain=[];edges=[]
     def finish():
         if len(chain)>=2 and len({n.staff for n in chain})==2 and len(chain)<=12:
-            support=list(boxes)
+            resolved=_resolve_links(edges,s)
+            if resolved is None:
+                issues.append((chain[0].head.x,chain[-1].head.x+1,"ambiguous-cross-staff-beams"))
+                return
+            links,counts=resolved
+            support=[box for link in links for box in link.boxes]
             for n in chain:
                 h=n.head;d=n.stem
                 support.extend(((round(h.x-.8*s),round(h.y-.6*s),round(h.x+.8*s)+1,round(h.y+.6*s)+1),
                                 (round(d.stem_x-.18*s),d.stem_span[0],round(d.stem_x+.18*s)+1,d.stem_span[1])))
-            groups.append(CrossStaffBeam(tuple(chain),tuple(qualities),tuple(support)))
+            groups.append(CrossStaffBeam(tuple(chain),tuple(link.coverage for link in links),tuple(support),counts,tuple(link.secondary_edge for link in links)))
         elif chain:
             issues.append((chain[0].head.x,chain[-1].head.x+1,"unresolved-cross-staff-chain"))
     for n in nodes:
         if not chain:chain=[n];continue
-        edge=_link(ink,chain[-1],n,s,top,bottom)
-        if edge is None:
-            finish();chain=[n];qualities=[];boxes=[]
+        edge=_links(ink,chain[-1],n,s,top,bottom)
+        if not edge:
+            finish();chain=[n];edges=[]
         else:
-            chain.append(n);qualities.append(edge[0]);boxes.extend(edge[1])
+            chain.append(n);edges.append(edge)
     finish()
     if not groups:return CrossStaffRead("no-cross-staff-candidate",(),(),None,tuple(issues))
     columns=[];support=[]
     for g in groups:
         gid=f"cross-staff-{g.members[0].head.x}-{g.members[0].head.y}"
         support.extend(g.support_boxes)
-        for n in g.members:
+        for n,count in zip(g.members,g.stem_counts):
             h=n.head
             o=EventObservation(f"cross-{n.staff}-{h.x}-{h.y}",h.x,(EventHypothesis(
-                Fraction(1),(Head(n.staff,h.staff_step_from_top),),min(h.match_score,*g.coverage)),),gid)
+                Fraction(1,2**(count-1)),(Head(n.staff,h.staff_step_from_top),),min(h.match_score,*g.coverage)),),gid)
             columns.append(OnsetColumn(o.x,(o,)))
     # Check the entire pair including the gap. A validated beam cannot
     # hide separate symbols or unsupported residual ink elsewhere.

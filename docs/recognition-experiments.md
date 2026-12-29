@@ -810,3 +810,41 @@ real-score or PlayScore 2 parity.
 Final matrix: 72 generated measures, 576/576 exact voice/onset/duration/
 staff/step events, zero extra events, 144 independently linked cross-staff
 groups and 72 complete candidates.
+
+## Mixed cross-staff primary and secondary full links
+
+A cross-staff stem can terminate at the outer edge of either primary or
+secondary beam. For each adjacent pair, test both possible primary
+centres relative to the independently observed stem tips. Require
+continuous thick bands, a white separating stripe and actual attachment
+to both stems. Test the secondary on either side of the primary.
+Strong additional ink or three bands remain unsupported.
+
+The chain resolver retains only geometrically consistent primary paths,
+checks that each stem tip is accounted for by at least one incident
+link, and accepts only when all retained paths agree on duration counts.
+Equivalent stripe labels do not imply different durations. Capacity
+does not select a duration or fill missing events. Each stem contributes
+one or two beam levels, yielding exact eighth/sixteenth durations.
+Full secondary links are supported; isolated secondary hooks and
+mixed simultaneous independent accompaniment are still unresolved.
+
+Original generated matrix:
+
+```sh
+PYTHONPATH=src:tests python tests/evaluate_cross_staff_mixed.py
+```
+
+96 measures, 1,152/1,152 exact voice/onset/duration/staff/step events,
+zero extra events, 384/384 mixed groups and 96 complete candidates.
+Three scales, two staff gaps, both secondary sides, both rhythmic
+orders and four staff sequences (including slopes) were tested.
+Earlier single-beam behavior, unsupported triple beams and broken
+geometry remain regression controls. This is not a real-score metric.
+
+The separate polyphonic comparison utility reads explicitly identified
+MusicXML part/measure data with divisions, backups/forwards, notes, rests
+and same-duration chord members, preserving separate voice and staff.
+Compare exact full events, unmatched events, exact note memberships,
+voice-agnostic matches and unknown-pitch events. Source scores and
+manual labels remain private. See the independent validation plan.
