@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Experimental native note-event evidence fusion and bounded exact-duration monophonic measure search; preserve chord membership, pitch/mark provenance, unknown rhythmic values and conflicting evidence.
 - Frozen document-local, scale- and direction-scoped adaptive flag-tip and accidental pitch anchors with reviewed relationship provenance and conflict abstention.
 - Experimental native glyph relationships with explicit event-body intervals, flag-to-stem and accidental/dot-to-head candidates, conflict abstention, and reviewed embedded glyph clef context.
 - Experimental native embedded-font glyph extraction and frozen reviewed identity profiles, keeping Unicode hints distinct from semantic labels and optional reviewed or explicit-Identity TrueType outline bounds; calibrated glyph heads can use native staff/stem geometry.
