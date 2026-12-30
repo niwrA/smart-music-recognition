@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Experimental scoped native PDF engraving-shape profiles with compound paint operations, contour-aware matching, frozen reviewed anchors and explicit abstention.
 - Experimental direct vector staff and paired-barline evidence, keeping source rule IDs and abstaining on overlapping lattices.
 - Experimental native-pixel filled/open head matching with independent line and dark-ink calibration, bounded capture-model alternatives, staff-only rejection, and original generated comparison fixtures.
 - Experimental local geometry tracking with independent five-line seeds, evidence-constrained predictive extension, observed-span trimming, and reversible staff-local rectification. Tests include curved and low-resolution original geometric fixtures, coordinate round trips and negative controls.
