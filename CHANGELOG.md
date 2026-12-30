@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Normalize explicit repeated-start plus close-path beam polygons; support ordered native key-signature candidates, octave-local accidental carry and scoped ordinary rest events in bounded monophonic search; explicit negative-mark coverage and reviewed whole-measure rest semantics.
 - Experimental native note-event evidence fusion and bounded exact-duration monophonic measure search; preserve chord membership, pitch/mark provenance, unknown rhythmic values and conflicting evidence.
 - Frozen document-local, scale- and direction-scoped adaptive flag-tip and accidental pitch anchors with reviewed relationship provenance and conflict abstention.
 - Experimental native glyph relationships with explicit event-body intervals, flag-to-stem and accidental/dot-to-head candidates, conflict abstention, and reviewed embedded glyph clef context.

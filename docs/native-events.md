@@ -20,18 +20,28 @@ beam membership and overlapping beam claims block duration candidates.
 
 The per-head spelled pitch may have an unknown alteration. A unique
 explicitly attached accidental can set that head's alteration; conflicting
-attachments or contradictory pinned pitch evidence abstain. Key signatures,
-accidental carry, grace notes, ties, tuplets, rests, cross-staff and shared-head
-multi-voice events are not resolved by this increment.
+attachments or contradictory pinned pitch evidence abstain. Native ordered key signatures and measure-local accidental state are available
+through the explicitly scoped `native_pitch` API. Grace notes, ties, tuplets,
+cross-staff and shared-head multi-voice events remain unresolved.
 
 `native_monophonic_candidates` enumerates ordinary duration combinations
 using exact quarter-note fractions and a supplied capacity. The caller must
 independently confirm a complete, correctly ordered, single-voice measure
-of notes/chords in the supported grammar (no missing events/rests, tuplets or
+of notes/chords/rests in the supported grammar (no missing events/rests, tuplets or
 graces). The search never inserts a rest, changes event membership or pads a
 measure. Beam members must be contiguous and complete within this scope.
+Independent event-scoped rhythm coverage can narrow the options when all
+flags, beams, hooks and/or dots have been accounted for. Absence of a match
+is not coverage, and a conflicting event is never repaired by coverage.
 A unique bounded candidate is not an OMR correctness assertion. Ambiguous,
 empty and truncated searches are explicit results.
+
+Native rest placements are available separately from head placement. A
+reviewed half/quarter/eighth/sixteenth/thirty-second glyph must have one
+staff and independently confirmed event-body/measure interval. Missing
+dot evidence keeps both undotted and single-dot alternatives. A whole-rest glyph can become a full-measure rest only with independently
+reviewed sole-event scope and capacity. Multimeasure rest semantics remain
+unresolved; the solver does not invent a rest to fill a measure.
 
 These are experimental APIs; they are not yet a full-score transcription or
 MusicXML exporter. Synthetic fixtures test chord membership, pitch and mark

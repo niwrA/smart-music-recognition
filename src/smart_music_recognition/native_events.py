@@ -37,6 +37,7 @@ class WrittenRhythm:
     dot_sources: tuple[int,...]
     conflicts: tuple[str,...]
     primary_members: tuple[tuple[int,tuple[str,...]],...]=()
+    coverage_references: tuple[str,...]=()
     # Even a single option is a candidate for written rhythm, not performed
     # time (tuplets/grace/ties may require a separate interpretation).
     @property
@@ -54,6 +55,11 @@ class NativeEvent:
     stem: str|None
     direction: str|None
     rhythm: WrittenRhythm
+    rest_id: int|None=None
+    rest_symbol: str|None=None
+    rest_interval_reference: str|None=None
+    @property
+    def kind(self):return "rest" if self.rest_id is not None else "chord" if len(self.heads)>1 else "note"
     @property
     def head_ids(self):return tuple(h.id for h in self.heads)
 
@@ -72,7 +78,8 @@ def assemble_native_events(heads, relations=(), beams=(), *, page):
     Each unique same-staff stem group becomes one event (including single
     heads); a distinct whole-head glyph can form an unstemmed event. Other
     unstemmed, ambiguous, or conflicting head assignments remain unresolved.
-    No rests, voices, onset grouping or accidental carry are inferred.
+    No rests, voices, onset grouping or accidental carry are inferred here;
+    scoped rest events are supplied by native_rests.
     """
     heads=tuple(heads);relations=tuple(relations);beams=tuple(beams)
     byid={h.match.operation_id:h for h in heads}
@@ -205,6 +212,47 @@ def assemble_native_events(heads, relations=(), beams=(), *, page):
 
 
 @dataclass(frozen=True)
+class RhythmCoverage:
+    """Independent confirmation of local mark coverage, not a duration label.
+
+    The caller must establish that *all* flags/beams/hooks and/or augmentation
+    dots for this exact event were observed and accounted for. A profile that
+    simply found no mark does not supply such evidence.
+    """
+    page: int
+    staff: int
+    measure: int
+    head_ids: tuple[int,...]
+    rest_id: int|None
+    duration_marks_complete: bool
+    dots_complete: bool
+    reference: str
+    def __post_init__(self):
+        if (self.page<1 or self.staff<0 or self.measure<0 or not self.reference.strip()
+                or (not self.head_ids and self.rest_id is None)
+                or (self.head_ids and self.rest_id is not None)
+                or len(set(self.head_ids))!=len(self.head_ids)
+                or not (self.duration_marks_complete or self.dots_complete)):
+            raise ValueError("exact event scope and independent coverage required")
+
+
+def apply_native_rhythm_coverage(event,coverage):
+    """Narrow absence-based alternatives only under explicit coverage."""
+    if ((event.page,event.staff,event.measure,event.head_ids,event.rest_id)!=
+            (coverage.page,coverage.staff,coverage.measure,coverage.head_ids,coverage.rest_id)):
+        raise ValueError("coverage does not refer to this exact event")
+    r=event.rhythm
+    if r.conflicts:return event
+    base=r.base_options;dots=r.dots
+    if coverage.duration_marks_complete and r.basis in ("filled-head-with-stem","beam-lower-bound"):
+        if not base:raise ValueError("missing positive rhythm basis")
+        base=(max(base),)
+    if coverage.dots_complete and dots==(0,1):dots=(0,)
+    return replace(event,rhythm=replace(r,base_options=base,dots=dots,
+                   coverage_references=r.coverage_references+(coverage.reference,)))
+
+
+@dataclass(frozen=True)
 class RhythmPath:
     durations: tuple[Fraction,...]
 
@@ -220,17 +268,23 @@ def native_monophonic_candidates(events, capacity, *, scope_reference, max_paths
     """Enumerate exact-duration candidates, not a transcription acceptance.
 
     Caller confirms completeness, same measure, one voice, correct ordering,
-    no other events/rests and ordinary single-dot durations (up to 32nds).
+    no missing events/rests and ordinary single-dot durations (up to 32nds).
     No x-to-time inference; no padding. Truncation never means uniqueness.
     """
     events=tuple(events);capacity=Fraction(capacity)
+    source_ids=[h.id for e in events for h in e.heads]+[e.rest_id for e in events if e.rest_id is not None]
     if (not events or capacity<=0 or not scope_reference.strip() or max_paths<2 or max_nodes<2
             or events[0].measure is None
             or len({(e.page,e.staff,e.measure) for e in events})!=1
             or any(not isfinite(e.x) for e in events)
             or any(b.x<=a.x for a,b in zip(events,events[1:]))
-            or len({h.id for e in events for h in e.heads})!=sum(len(e.heads) for e in events)):
+            or len(set(source_ids))!=len(source_ids)
+            or any((e.rest_id is None and not e.heads) or (e.rest_id is not None and
+                    (e.heads or e.stem is not None or not e.rest_symbol or not e.rest_interval_reference)) for e in events)):
         raise ValueError("explicit complete ordered monophonic scope required")
+    if any(e.rhythm.basis=="whole-measure-rest" for e in events) and (
+            len(events)!=1 or events[0].rhythm.durations!=(capacity,)):
+        return MeasureCandidates("unresolved-whole-rest-scope",(),scope_reference,False)
     # Complete monophonic beams cannot skip intervening events or terminate
     # outside the supplied complete measure. Disallow incomplete beam slices.
     beam_positions={};beam_members={}

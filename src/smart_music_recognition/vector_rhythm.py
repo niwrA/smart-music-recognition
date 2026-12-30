@@ -34,8 +34,11 @@ class BeamLink:
 def beam_band(path,spacing):
     """One closed four-corner filled band, with parallel sloped edges."""
     if spacing<=0:raise ValueError("positive spacing required")
+    # PDF exporters may explicitly repeat the start vertex *and* close
+    # the path. Normalize a single straight contour, not compound paths.
     commands=path.commands
-    if tuple(op for op,_ in commands) not in (("m","l","l","l","h"),("m","l","l","l","l"),("m","l","l","l")):
+    if commands[-1][0]=="h":commands=commands[:-1]
+    if tuple(op for op,_ in commands) not in (("m","l","l","l","l"),("m","l","l","l")):
         return None
     pts=[p[0] for op,p in commands if op!="h"]
     if len(pts)==5:

@@ -28,6 +28,19 @@ class VectorRhythmTests(unittest.TestCase):
         self.assertEqual(links[0].stems,("a","b","c"))
         self.assertEqual(links[0].secondary,((11,("b","c")),))
 
+    def test_explicit_and_implicit_fill_closure(self):
+        heads,staff=setup()
+        a=band(10,30,17,90,25)
+        from dataclasses import replace
+        variants=(a,replace(a,commands=a.commands[:-1]),replace(a,commands=a.commands[:-1]+(("l",a.commands[0][1]),)),
+                  replace(a,commands=a.commands[:-1]+(("l",a.commands[0][1]),("h",()))))
+        for p in variants:
+            self.assertEqual(find_vector_beams([p],heads,staff,page=2)[0].stems,("a","b","c"))
+        bad=replace(a,commands=a.commands[:-1]+(("l",((35,35),)),("h",())))
+        self.assertIsNone(beam_band(bad,10))
+        compound=replace(a,commands=a.commands+a.commands)
+        self.assertIsNone(beam_band(compound,10))
+
     def test_down_beam(self):
         heads,staff=setup("down")
         links=find_vector_beams([band(10,30,53,90,61)],heads,staff,page=2)

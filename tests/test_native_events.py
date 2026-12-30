@@ -94,6 +94,20 @@ class NativeEventsTests(unittest.TestCase):
         self.assertEqual(native_monophonic_candidates(events,F(1),scope_reference="fixture",max_nodes=2).status,"truncated")
         self.assertEqual(native_monophonic_candidates(events,F(4),scope_reference="fixture").status,"no-complete-candidate")
 
+    def test_negative_rhythm_evidence_requires_exact_coverage(self):
+        hs=place([gm(1,"notehead.filled",(20,26,32,34))],[Rule(32,5,32,30,"a",.6)])
+        e=replace(assemble_native_events(hs,page=2).events[0],measure=0)
+        c=RhythmCoverage(2,0,0,(1,),None,True,True,"independent visual mark coverage")
+        closed=apply_native_rhythm_coverage(e,c)
+        self.assertEqual(closed.rhythm.durations,(F(1),))
+        self.assertEqual(closed.rhythm.coverage_references,(c.reference,))
+        self.assertEqual(len(e.rhythm.durations),8)
+        with self.assertRaises(ValueError):apply_native_rhythm_coverage(e,replace(c,measure=1))
+        conflict=replace(e,rhythm=replace(e.rhythm,conflicts=("fixture",)))
+        self.assertEqual(apply_native_rhythm_coverage(conflict,c),conflict)
+        positive=replace(e,rhythm=replace(e.rhythm,dots=(1,)))
+        self.assertEqual(apply_native_rhythm_coverage(positive,c).rhythm.durations,(F(3,2),))
+
     def test_wrong_document_and_page(self):
         h=place([gm(1,"notehead.filled",(20,26,32,34))])
         with self.assertRaises(ValueError):assemble_native_events(h,page=3)
