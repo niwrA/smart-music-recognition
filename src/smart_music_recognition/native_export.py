@@ -5,7 +5,7 @@ from math import lcm
 from pathlib import Path
 import xml.etree.ElementTree as ET
 import zipfile
-from .native_score import validate_part_measure
+from .native_score import validate_part_measure, source_id
 from .pitch_context import TOP
 
 CLEFS={"treble-clef":("G",2),"bass-clef":("F",4),"alto-clef":("C",3),"tenor-clef":("C",4)}
@@ -53,7 +53,7 @@ def musicxml_bytes(parts,*,measure_numbers,expected_part_ids,scope_reference,tit
             if m.part_id!=p.id:raise ValueError("part ownership mismatch")
             capacity=Fraction(4*p.meter[0],p.meter[1])
             if any(v.capacity!=capacity for v in m.voices):raise ValueError("unsupported pickup or changing meter")
-            for e in m.events:
+            for e in m.events+m.graces:
                 if e.binding.part_staff>len(p.clefs):raise ValueError("unknown part staff")
                 staff_key=(e.binding.page,e.binding.staff)
                 owner=(e.binding.part_id,e.binding.part_staff,e.binding.system)
@@ -77,30 +77,39 @@ def musicxml_bytes(parts,*,measure_numbers,expected_part_ids,scope_reference,tit
             for vi,v in enumerate(m.voices):
                 if vi:
                     back=_sub(mm,"backup");_sub(back,"duration",int(capacity*div))
-                for e in sorted((e for e in m.events if e.voice==v.id),key=lambda e:e.onset):
-                    whole_rest=e.source.rhythm.basis=="whole-measure-rest"
-                    typ=None;dots=0
-                    if not whole_rest:
-                        choices=[(name,d) for base,name in TYPES.items() for d in (0,1)
-                                 if base*(Fraction(3,2) if d else 1)==e.duration]
-                        if len(choices)!=1:raise ValueError("unsupported written duration")
-                        typ,dots=choices[0]
-                    for j,pitch in enumerate(e.pitches or (None,)):
-                        n=_sub(mm,"note")
-                        if j:_sub(n,"chord")
-                        if pitch is None:
-                            _sub(n,"rest",**({"measure":"yes"} if whole_rest else {}))
-                        else:
-                            pitch_xml=_sub(n,"pitch");_sub(pitch_xml,"step",pitch.letter)
-                            if pitch.alter:_sub(pitch_xml,"alter",pitch.alter)
-                            _sub(pitch_xml,"octave",pitch.octave)
-                        _sub(n,"duration",int(e.duration*div));_sub(n,"voice",v.id)
-                        if typ:_sub(n,"type",typ)
-                        for _ in range(dots):_sub(n,"dot")
-                        if pitch is not None and e.source.heads[j].explicit_accidental:
-                            _sub(n,"accidental",e.source.heads[j].explicit_accidental.replace("double_sharp","double-sharp").replace("double_flat","flat-flat"))
-                        _sub(n,"staff",e.binding.part_staff)
+                for timed in sorted((e for e in m.events if e.voice==v.id),key=lambda e:e.onset):
+                    ornaments=sorted((g for g in m.graces if g.link.anchor==source_id(timed.source)),key=lambda g:g.source.x)
+                    for e in ornaments+[timed]:
+                        _write_event(mm,e,div,v.id)
     return ET.tostring(root,encoding="utf-8",xml_declaration=True)
+
+def _write_event(mm,e,div,voice):
+    grace=hasattr(e,"link")
+    duration=e.link.written_duration if grace else e.duration
+    whole_rest=e.source.rhythm.basis=="whole-measure-rest"
+    typ=None;dots=0
+    if not whole_rest:
+        choices=[(name,d) for base,name in TYPES.items() for d in (0,1)
+                 if base*(Fraction(3,2) if d else 1)==duration]
+        if len(choices)!=1:raise ValueError("unsupported written duration")
+        typ,dots=choices[0]
+    for j,pitch in enumerate(e.pitches or (None,)):
+        n=_sub(mm,"note")
+        if grace:_sub(n,"grace",slash="yes" if e.link.slash else "no")
+        if j:_sub(n,"chord")
+        if pitch is None:
+            _sub(n,"rest",**({"measure":"yes"} if whole_rest else {}))
+        else:
+            pitch_xml=_sub(n,"pitch");_sub(pitch_xml,"step",pitch.letter)
+            if pitch.alter:_sub(pitch_xml,"alter",pitch.alter)
+            _sub(pitch_xml,"octave",pitch.octave)
+        if not grace:_sub(n,"duration",int(e.duration*div))
+        _sub(n,"voice",voice)
+        if typ:_sub(n,"type",typ)
+        for _ in range(dots):_sub(n,"dot")
+        if pitch is not None and e.source.heads[j].explicit_accidental:
+            _sub(n,"accidental",e.source.heads[j].explicit_accidental.replace("double_sharp","double-sharp").replace("double_flat","flat-flat"))
+        _sub(n,"staff",e.binding.part_staff)
 
 def write_native_score(path,parts,*,measure_numbers,expected_part_ids,scope_reference,title=None):
     path=Path(path);xml=musicxml_bytes(parts,measure_numbers=measure_numbers,expected_part_ids=expected_part_ids,scope_reference=scope_reference,title=title)

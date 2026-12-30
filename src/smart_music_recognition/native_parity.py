@@ -2,14 +2,22 @@
 from dataclasses import dataclass
 from collections import Counter
 from .polyphonic_evaluation import PolyEvent,PolyHead,compare_polyphonic
-from .native_score import validate_part_measure
+from .native_score import validate_part_measure, source_id
 
 def owned_poly_events(measure):
     """Project quarter-unit owned events to reference eighth-unit events."""
     validate_part_measure(measure)
-    return tuple(PolyEvent(e.voice,2*e.onset,2*e.duration,
+    result=[]
+    for e in measure.events:
+        gs=sorted((g for g in measure.graces if g.link.anchor==source_id(e.source)),key=lambda g:g.source.x)
+        for i,g in enumerate(gs):
+            result.append(PolyEvent(g.voice,2*g.onset,0,
+                 tuple(PolyHead(g.binding.part_staff,p) for p in g.pitches),None,
+                 True,2*g.link.written_duration,g.link.slash,i))
+        result.append(PolyEvent(e.voice,2*e.onset,2*e.duration,
                  tuple(PolyHead(e.binding.part_staff,p) for p in e.pitches),
-                 e.binding.part_staff if not e.pitches else None) for e in measure.events)
+                 e.binding.part_staff if not e.pitches else None))
+    return tuple(result)
 
 @dataclass(frozen=True)
 class OwnershipComparison:
@@ -28,7 +36,7 @@ def compare_owned_parts(reference,prediction):
     """
     if set(reference)!=set(prediction):raise ValueError("explicit aligned part sets required")
     def members(data,owned):
-        return Counter((part if owned else None,e.onset,e.duration,h.pitch)
+        return Counter((part if owned else None,e.onset,e.duration,e.grace_order,h.pitch)
                        for part,events in data.items() for e in events for h in e.heads if h.pitch.alter is not None)
     a=members(reference,True);b=members(prediction,True)
     own=sum((a&b).values());free=sum((members(reference,False)&members(prediction,False)).values())

@@ -76,3 +76,7 @@ PlayScore-level accuracy is implied.
 The subsequent [native layout increment](native-layout.md) independently
 corroborates the physical measure alignment and introduces instrument labels,
 part-profile transfer, and full-document candidate inventory audits.
+
+The [native ornaments increment](native-ornaments.md) additionally supports
+reviewed grace-to-anchor links, whole-head stacks and explicit parallel voice
+constraints, with grace-aware MusicXML/MXL projection and comparison.

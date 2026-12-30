@@ -78,8 +78,9 @@ Local authorized score tests:
   cause ambiguous matches. Independently reviewing a piano measure with
   a six-head discrepancy did confirm 13 visible pitched heads versus seven
   reference pitched heads. The source includes a small grace group and
-  two stacked open-head chords; proper grace/ornament semantics remain
-  unsupported by the current export/voice decoder.
+  two stacked open-head chords. The subsequent [native ornaments increment](native-ornaments.md)
+  supports reviewed grace and whole-stack interpretation and export; unattended
+  ornament recognition remains open.
 
 These are layout and candidate-inventory comparisons against another OMR
 export, not proof of complete recognition accuracy. No score excerpt,

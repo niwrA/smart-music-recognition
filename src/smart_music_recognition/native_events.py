@@ -58,6 +58,7 @@ class NativeEvent:
     rest_id: int|None=None
     rest_symbol: str|None=None
     rest_interval_reference: str|None=None
+    group_reference: str|None=None
     @property
     def kind(self):return "rest" if self.rest_id is not None else "chord" if len(self.heads)>1 else "note"
     @property
@@ -72,7 +73,7 @@ class NativeEventRead:
     unresolved_beams: tuple[int,...]
 
 
-def assemble_native_events(heads, relations=(), beams=(), *, page):
+def assemble_native_events(heads, relations=(), beams=(), *, page, whole_groups=()):
     """Keep distinct source namespaces; fuse only validated same-page evidence.
 
     Each unique same-staff stem group becomes one event (including single
@@ -93,10 +94,26 @@ def assemble_native_events(heads, relations=(), beams=(), *, page):
         raise ValueError("one exact PDF and separate glyph roles required")
     claims={}
     groups=[]
+    # Whole-note heads lack stems; a shared horizontal stack is a proposal,
+    # not automatic chord membership. Only a source-reviewed group is fused.
+    grouped_whole=set();whole_references={}
+    for review in whole_groups:
+        ids=tuple(review.head_ids)
+        if (len(ids)<2 or len(set(ids))!=len(ids) or set(ids)&grouped_whole
+                or not set(ids)<=set(byid) or not review.reference.strip()):
+            raise ValueError("exclusive reviewed whole group required")
+        g=tuple(byid[k] for k in ids)
+        if any(h.position is None or h.position.measure is None or h.position.stems
+               or h.match.preferred!="notehead.whole" or h.match.status!="preferred" or h.match.box is None for h in g):
+            raise ValueError("whole group must contain supported unstemmed heads")
+        if len({(h.position.staff,h.position.measure) for h in g})!=1 or len({h.position.step for h in g})!=len(g):
+            raise ValueError("whole chord must occupy one physical staff/measure and distinct steps")
+        groups.append((tuple(sorted(g,key=lambda h:h.position.step)),None,None))
+        grouped_whole.update(ids);whole_references[frozenset(ids)]=review.reference
     for h in heads:
         for p in h.positions:
             for e in p.stems:claims.setdefault(e.rule.source,[]).append((h,p,e))
-        if (h.position is not None and not h.position.stems and h.match.preferred=="notehead.whole"
+        if (h.match.operation_id not in grouped_whole and h.position is not None and not h.position.stems and h.match.preferred=="notehead.whole"
                 and h.match.status=="preferred" and h.match.box is not None):
             groups.append(((h,),None,None))
     for stem,rows in claims.items():
@@ -204,7 +221,7 @@ def assemble_native_events(heads, relations=(), beams=(), *, page):
                             tuple(sorted(r.mark.operation_id for r in dots)),tuple(conflicts),
                             tuple((b.band.path.operation_id,b.stems) for b in links))
         events.append(NativeEvent(page,p.staff,p.measure,min(h.match.box[0] for h in g),
-                                  tuple(nheads),stem,direction,rhythm))
+                                  tuple(nheads),stem,direction,rhythm,group_reference=whole_references.get(frozenset(ids))))
     return NativeEventRead(page,tuple(sorted(events,key=lambda e:(e.staff,e.x,e.head_ids))),
                            tuple(sorted(set(byid)-used_heads)),
                            tuple(sorted({r.mark.operation_id for r in relations}-used_relations)),
