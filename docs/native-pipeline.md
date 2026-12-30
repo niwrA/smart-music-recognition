@@ -72,3 +72,7 @@ reference, and transcribed excerpts are not public fixtures. The real
 piano parallel-voice coverage and the reported cross-instrument reference
 error still need independent source-level verification. No aggregate
 PlayScore-level accuracy is implied.
+
+The subsequent [native layout increment](native-layout.md) independently
+corroborates the physical measure alignment and introduces instrument labels,
+part-profile transfer, and full-document candidate inventory audits.

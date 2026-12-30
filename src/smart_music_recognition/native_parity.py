@@ -85,3 +85,83 @@ def compare_aligned_files(reference_path,prediction_path,*,parts,measure_pairs,a
             pred[part.prediction_part]=musicxml_poly_measure(io.BytesIO(p),part_id=part.prediction_part,measure_number=pn)
         result.append(AlignedMeasureComparison(str(pn),str(rn),compare_owned_parts(ref,pred)))
     return tuple(result)
+
+@dataclass(frozen=True)
+class HeadCountComparison:
+    measure: str
+    part_id: str
+    observed_candidate_heads: int
+    reference_pitched_heads: int
+    @property
+    def reference_minus_observed(self):
+        return self.reference_pitched_heads-self.observed_candidate_heads
+
+@dataclass(frozen=True)
+class HeadCountAudit:
+    comparisons: tuple[HeadCountComparison,...]
+    unresolved_source_heads: int
+    possible_cross_part_measures: tuple[str,...]
+
+def compare_head_counts(observed,reference,*,aligned_measures,part_ids,unresolved_source_heads):
+    """Screen explicitly aligned raw head inventories for count disagreements.
+
+    Inputs are maps keyed by (part ID, physical alignment ID). Values are
+    counts, not recognized musical events. Missing keys are errors, never
+    assumed zero. Unresolved source heads are always reported separately.
+    An opposite-sign difference in different parts is a review candidate,
+    not a diagnosis of a migration, musical completeness or parity.
+    """
+    from itertools import product
+    measures=tuple(aligned_measures);parts=tuple(part_ids)
+    expected={(p,m) for p,m in product(parts,measures)}
+    if (not measures or not parts or len(set(measures))!=len(measures) or len(set(parts))!=len(parts)
+        or set(observed)!=expected or set(reference)!=expected
+        or type(unresolved_source_heads) is not int or unresolved_source_heads<0
+        or any(type(v) is not int or v<0 for v in (*observed.values(),*reference.values()))):
+        raise ValueError("complete explicit nonnegative aligned count matrices required")
+    comparisons=tuple(HeadCountComparison(str(m),p,observed[p,m],reference[p,m]) for m in measures for p in parts)
+    flagged=[]
+    for m in measures:
+        d=[reference[p,m]-observed[p,m] for p in parts]
+        if min(d)<0<max(d):flagged.append(str(m))
+    return HeadCountAudit(comparisons,unresolved_source_heads,tuple(flagged))
+
+@dataclass(frozen=True)
+class WrittenPitchDisagreement:
+    measure: str
+    source_part: str
+    reference_part: str
+    overlap_heads: int
+
+def screen_written_pitch_migrations(observed,reference,*,aligned_measures,part_ids):
+    """Review candidates from written-pitch multisets, ignoring alter/time.
+
+    A source-only head membership in one part that appears in the
+    reference-only memberships of another is a candidate for visual review.
+    Counts can overlap across multiple possible source parts; never add them
+    as unique migrations. Missing keys or unsupported pitches are rejected.
+    """
+    from itertools import product
+    measures=tuple(aligned_measures);parts=tuple(part_ids)
+    expected={(p,m) for p,m in product(parts,measures)}
+    if not expected or len(set(measures))!=len(measures) or len(set(parts))!=len(parts) or set(observed)!=expected or set(reference)!=expected:
+        raise ValueError("complete explicit alignment required")
+    def check(data):
+        result={}
+        for k,counts in data.items():
+            for pitch,n in counts.items():
+                if not isinstance(pitch,tuple) or len(pitch)!=2 or pitch[0] not in tuple("ABCDEFG") or type(pitch[1]) is not int or type(n) is not int or n<0:
+                    raise ValueError("written diatonic pitch/count required")
+            result[k]=Counter(counts)
+        return result
+    a,b=check(observed),check(reference)
+    result=[]
+    for m in measures:
+        for src in parts:
+            missing=a[src,m]-b[src,m]
+            for dst in parts:
+                if dst==src:continue
+                extra=b[dst,m]-a[dst,m]
+                overlap=sum((missing&extra).values())
+                if overlap:result.append(WrittenPitchDisagreement(str(m),src,dst,overlap))
+    return tuple(result)
