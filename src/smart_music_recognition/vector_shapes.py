@@ -38,7 +38,12 @@ class PaintedPath:
     @property
     def box(self):
         # Conservative control-point envelope, not exact visible Bézier bounds.
-        ps=[p for _,points in self.commands for p in points]
+        # A move-only subpath does not paint any ink.
+        ps=[p for i,(op,points) in enumerate(self.commands)
+            if op!="m" or (i+1<len(self.commands) and self.commands[i+1][0] in ("l","c"))
+            for p in points]
+        if not ps:
+            ps=[self.commands[0][1][0]]
         return min(p[0] for p in ps),min(p[1] for p in ps),max(p[0] for p in ps),max(p[1] for p in ps)
 
 
@@ -114,7 +119,7 @@ def fingerprint(path:PaintedPath,spacing:float):
     contours=[]; segments=[];current=start=None
     def finish():
         nonlocal segments
-        if not segments:return False
+        if not segments:return True  # non-drawing move-only subpath
         if hypot(current[0]-start[0],current[1]-start[1])>1e-8:
             segments.append(("l",(current,start)))
         if len(segments)>128:return False

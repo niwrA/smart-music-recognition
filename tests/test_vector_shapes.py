@@ -32,6 +32,12 @@ class VectorShapeTests(unittest.TestCase):
         self.assertAlmostEqual(shape_distance(fingerprint(a,4),fingerprint(b,8)),0)
         self.assertGreater(shape_distance(fingerprint(a,4),fingerprint(b,4)),.1)
 
+    def test_empty_move_subpath_does_not_change_fingerprint(self):
+        a=make_path()
+        b=PaintedPath(2,1,a.commands+(("m",((1000,1000),)),),"nonzero")
+        self.assertEqual(a.box,b.box)
+        self.assertEqual(shape_distance(fingerprint(a,4),fingerprint(b,4)),0)
+
     def test_do_not_collapse_holes_fill_rules_or_winding(self):
         a=fingerprint(make_path(contours=(OUTER,INNER)),4)
         self.assertEqual(shape_distance(a,fingerprint(make_path(),4)),inf)

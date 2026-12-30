@@ -10,7 +10,8 @@ from .vision import _ink, _runs
 from .marks import Mark, _accidentals
 
 LETTERS="CDEFGAB"
-TOP={"treble-clef":5*7+3,"bass-clef":3*7+5}
+TOP={"treble-clef":5*7+3,"bass-clef":3*7+5,
+     "alto-clef":4*7+4,"tenor-clef":4*7+2}
 SHARPS="FCGDAEB";FLATS="BEADGCF"
 ALTER={"sharp":1,"flat":-1,"natural":0,"double_sharp":2,"double_flat":-2}
 

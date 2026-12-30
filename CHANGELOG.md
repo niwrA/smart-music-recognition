@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Experimental native opening clef candidates with staff-relative reference placement and diatonic pitch annotation, plus full primary and parallel secondary beam evidence. Ignore non-drawing move-only paths in fingerprints.
 - Experimental native vector head placement with staff/ledger lattice candidates, explicit clef and measure scope, stem attachment evidence and conservative partial shared-stem groups.
 - Experimental scoped native PDF engraving-shape profiles with compound paint operations, contour-aware matching, frozen reviewed anchors and explicit abstention.
 - Experimental direct vector staff and paired-barline evidence, keeping source rule IDs and abstaining on overlapping lattices.
