@@ -10,10 +10,8 @@ from .glyph_evidence import GlyphMatch
 from .vector_notes import PlacedHead
 from .vector_evidence import VectorStaff
 
-FLAGS=frozenset(("flag.eighth","flag.sixteenth","flag.thirty_second"))
-ACCIDENTALS=frozenset(("accidental.sharp","accidental.flat","accidental.natural",
-                       "accidental.double_sharp","accidental.double_flat"))
-DOT="dot.augmentation"
+from .glyph_attachment_profile import FLAGS, ACCIDENTALS, DOT, FrozenAttachmentProfile
+
 SUPPORTED=FLAGS|ACCIDENTALS|{DOT}
 
 @dataclass(frozen=True)
@@ -41,6 +39,7 @@ class Attachment:
     residual_x: float
     residual_y: float
     interval_reference: str|None=None
+    anchor_references: tuple[tuple[int,int,int,str],...]=()
 
 @dataclass(frozen=True)
 class GlyphRelation:
@@ -62,14 +61,17 @@ class GlyphRelation:
 def associate_glyph_marks(matches: Sequence[GlyphMatch], heads: Sequence[PlacedHead],
                           staves: Sequence[VectorStaff], *, page: int,
                           event_intervals: Mapping[int,Sequence[EventInterval]]|None=None,
-                          beamed_stems: Sequence[str]=()):
+                          beamed_stems: Sequence[str]=(),
+                          attachment_profile: FrozenAttachmentProfile|None=None, scope=None):
     """Attach supported glyphs to independently placed heads/stems.
 
     Flags need a unique filled-head stem endpoint, with compatible direction
     and extension toward the head. All heads sharing that stem are retained.
     Accidentals and augmentation dots require a confirmed event-body interval
     containing both glyph and head: a header accidental or repeat dot is not
-    automatically an event mark. Conflicts/nearby alternatives abstain.
+    automatically an event mark. Optional frozen attachment profiles calibrate
+    flag tip and accidental ordinate while preserving local geometry guards.
+    Conflicts/nearby alternatives abstain.
     """
     intervals={} if event_intervals is None else event_intervals
     if page<1 or any(i<0 or i>=len(staves) for i in intervals):
@@ -87,6 +89,8 @@ def associate_glyph_marks(matches: Sequence[GlyphMatch], heads: Sequence[PlacedH
         raise ValueError("distinct native source glyphs required")
     docs={m.occurrence.key.document for m in matches}|{h.match.occurrence.key.document for h in heads}
     if len(docs)>1:raise ValueError("one exact source PDF required")
+    if attachment_profile is not None:
+        attachment_profile.validate(next(iter(docs),attachment_profile.document),page,scope)
     # Retain competing staff/voice scope when deciding whether a stem can
     # anchor a flag. A shared physical rule cannot choose a direction for us.
     claims={}
@@ -114,11 +118,17 @@ def associate_glyph_marks(matches: Sequence[GlyphMatch], heads: Sequence[PlacedH
             for i,measure,direction,r,ids in stem_groups:
                 s=staves[i].spacing
                 sx=(r.x0+r.x1)/2;sy=r.y0 if direction=="up" else r.y1
-                dx=abs(ox-sx)/s;dy=abs(oy-sy)/s
+                if not x-.25*s<=sx<=a+.25*s or not y-.25*s<=sy<=b+.25*s:continue
+                fit=attachment_profile.fit(m,s,direction,scope=scope) if attachment_profile else None
+                if fit and fit.status=="conflicting":
+                    conflict="conflicting-anchor-calibration";continue
+                calibrated=fit is not None and fit.status=="calibrated"
+                ax,ay=(fit.x,fit.y) if calibrated else (ox,oy)
+                dx=abs(ax-sx)/s;dy=abs(ay-sy)/s
                 inward=(b-sy if direction=="up" else sy-y)/s
                 if dx>.22 or dy>.30 or inward<.6:continue
-                if abs(x-sx)>1.0*s and abs(a-sx)>1.0*s:continue
-                candidates.append(Attachment(i,measure,ids,r.source,dx,dy))
+                candidates.append(Attachment(i,measure,ids,r.source,dx,dy,
+                                             anchor_references=fit.references if calibrated else ()))
         else:
             for h in heads:
                 if h.match.box is None:continue
@@ -128,9 +138,17 @@ def associate_glyph_marks(matches: Sequence[GlyphMatch], heads: Sequence[PlacedH
                     refs=[iv.reference for iv in intervals.get(p.staff,())
                           if iv.left<=min(x,l) and max(a,r)<=iv.right]
                     if len(refs)!=1:continue
+                    refs_anchor=()
                     if m.preferred in ACCIDENTALS:
-                        dx=(l-a)/s;dy=abs(oy-cy)/s
-                        if not -.18<=dx<=1.55 or dy>.20 or ox>=cx:continue
+                        if not -.18<=(l-a)/s<=1.55 or ox>=cx or not y-.15*s<=cy<=b+.15*s:continue
+                        fit=attachment_profile.fit(m,s,None,scope=scope) if attachment_profile else None
+                        if fit and fit.status=="conflicting":
+                            conflict="conflicting-anchor-calibration";continue
+                        calibrated=fit is not None and fit.status=="calibrated"
+                        ay=fit.y if calibrated else oy
+                        if calibrated:refs_anchor=fit.references
+                        dx=(l-a)/s;dy=abs(ay-cy)/s
+                        if not -.18<=dx<=1.55 or dy>.20 or ox>=cx or not y-.15*s<=cy<=b+.15*s:continue
                     else:
                         # Augmentation dots lie just to the right of a head.
                         # For a note on a line, neighboring spaces are possible.
@@ -139,7 +157,7 @@ def associate_glyph_marks(matches: Sequence[GlyphMatch], heads: Sequence[PlacedH
                         positions=(cy,) if p.step%2 else (cy-.5*s,cy+.5*s)
                         dy=min(abs((y+b)/2-v)/s for v in positions)
                         if not -.08<=dx<=1.2 or dy>.16:continue
-                    candidates.append(Attachment(p.staff,p.measure,(h.match.operation_id,),None,abs(dx),dy,refs[0]))
+                    candidates.append(Attachment(p.staff,p.measure,(h.match.operation_id,),None,abs(dx),dy,refs[0],refs_anchor))
                     if h.position is None:conflict="ambiguous-head-placement"
         candidates=tuple(sorted(candidates,key=lambda c:(c.staff,c.head_ids,c.stem or "")))
         relations.append(GlyphRelation(m,candidates,conflict))

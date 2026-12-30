@@ -18,8 +18,13 @@ independently placed heads and stems on the same PDF page.
 The geometric residuals are in staff-space units, not probabilities. This
 initial implementation uses provisional origin and distance rules; actual
 glyph attachment anchors can vary with the engraving/font configuration.
-A frozen profile with reviewed attachment offsets is a future calibration
-step. Dot chains, chord-wide dot semantics, displaced chord accidentals,
+An optional frozen attachment profile learns glyph-em-relative flag tips
+and accidental pitch ordinates from at least two independent reviewed
+relationships. Exact document/font/CID, symbol, direction and glyph-to-staff
+scale gate transfer to later pages; conflicting calibrated offsets abstain.
+Each calibrated candidate carries source page, glyph, head and review
+references. Generic geometry remains for untrained regimes. The profile does
+not learn chord spacing or dot placement yet. Dot chains, chord-wide dot semantics, displaced chord accidentals,
 cross-staff flags and multiple voices sharing a stem are not fully modeled.
 
 Reviewed embedded clef glyphs can also serve as opening placement references

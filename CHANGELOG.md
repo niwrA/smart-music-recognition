@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Frozen document-local, scale- and direction-scoped adaptive flag-tip and accidental pitch anchors with reviewed relationship provenance and conflict abstention.
 - Experimental native glyph relationships with explicit event-body intervals, flag-to-stem and accidental/dot-to-head candidates, conflict abstention, and reviewed embedded glyph clef context.
 - Experimental native embedded-font glyph extraction and frozen reviewed identity profiles, keeping Unicode hints distinct from semantic labels and optional reviewed or explicit-Identity TrueType outline bounds; calibrated glyph heads can use native staff/stem geometry.
 - Experimental native opening clef candidates with staff-relative reference placement and diatonic pitch annotation, plus full primary and parallel secondary beam evidence. Ignore non-drawing move-only paths in fingerprints.
