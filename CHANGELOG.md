@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Experimental native vector head placement with staff/ledger lattice candidates, explicit clef and measure scope, stem attachment evidence and conservative partial shared-stem groups.
 - Experimental scoped native PDF engraving-shape profiles with compound paint operations, contour-aware matching, frozen reviewed anchors and explicit abstention.
 - Experimental direct vector staff and paired-barline evidence, keeping source rule IDs and abstaining on overlapping lattices.
 - Experimental native-pixel filled/open head matching with independent line and dark-ink calibration, bounded capture-model alternatives, staff-only rejection, and original generated comparison fixtures.
