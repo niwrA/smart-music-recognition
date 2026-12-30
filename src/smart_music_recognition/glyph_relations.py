@@ -1,0 +1,161 @@
+"""Conservative note-to-glyph relations in one native PDF page.
+
+A recognized symbol's meaning and its attachment are different evidence.
+No duration or accidental state is invented when a relation is absent.
+"""
+from dataclasses import dataclass, replace
+from math import isfinite
+from typing import Mapping, Sequence
+from .glyph_evidence import GlyphMatch
+from .vector_notes import PlacedHead
+from .vector_evidence import VectorStaff
+
+FLAGS=frozenset(("flag.eighth","flag.sixteenth","flag.thirty_second"))
+ACCIDENTALS=frozenset(("accidental.sharp","accidental.flat","accidental.natural",
+                       "accidental.double_sharp","accidental.double_flat"))
+DOT="dot.augmentation"
+SUPPORTED=FLAGS|ACCIDENTALS|{DOT}
+
+@dataclass(frozen=True)
+class EventInterval:
+    """Independently confirmed body interval, excluding headers/repeats.
+
+    The caller owns the interval provenance. No automatic barline or
+    key-signature claim follows from this object.
+    """
+    left: float
+    right: float
+    reference: str
+    def __post_init__(self):
+        if not (isfinite(self.left) and isfinite(self.right) and self.left<self.right
+                and self.reference.strip()):
+            raise ValueError("confirmed event interval and provenance required")
+
+@dataclass(frozen=True)
+class Attachment:
+    staff: int
+    measure: int|None
+    head_ids: tuple[int,...]
+    stem: str|None
+    # Positive geometric residuals in staff spaces; not probabilities.
+    residual_x: float
+    residual_y: float
+    interval_reference: str|None=None
+
+@dataclass(frozen=True)
+class GlyphRelation:
+    mark: GlyphMatch
+    candidates: tuple[Attachment,...]
+    conflict: str|None=None
+
+    @property
+    def status(self):
+        if not self.candidates:return "unresolved"
+        if len(self.candidates)!=1 or self.conflict:return "ambiguous"
+        return "preferred"
+
+    @property
+    def preferred(self):
+        return self.candidates[0] if self.status=="preferred" else None
+
+
+def associate_glyph_marks(matches: Sequence[GlyphMatch], heads: Sequence[PlacedHead],
+                          staves: Sequence[VectorStaff], *, page: int,
+                          event_intervals: Mapping[int,Sequence[EventInterval]]|None=None,
+                          beamed_stems: Sequence[str]=()):
+    """Attach supported glyphs to independently placed heads/stems.
+
+    Flags need a unique filled-head stem endpoint, with compatible direction
+    and extension toward the head. All heads sharing that stem are retained.
+    Accidentals and augmentation dots require a confirmed event-body interval
+    containing both glyph and head: a header accidental or repeat dot is not
+    automatically an event mark. Conflicts/nearby alternatives abstain.
+    """
+    intervals={} if event_intervals is None else event_intervals
+    if page<1 or any(i<0 or i>=len(staves) for i in intervals):
+        raise ValueError("valid page and staff indexes required")
+    if any(not isfinite(sf.spacing) or sf.spacing<=0 for sf in staves):
+        raise ValueError("positive staff spacing required")
+    for bs in intervals.values():
+        if any(b.left<a.right for a,b in zip(bs,bs[1:])):
+            raise ValueError("event intervals must be sorted and nonoverlapping")
+    if any(not isinstance(m,GlyphMatch) or m.page!=page for m in matches):
+        raise ValueError("glyph-only matches from one page required")
+    if any(not isinstance(h.match,GlyphMatch) or h.match.page!=page for h in heads):
+        raise ValueError("glyph-only heads from one page required")
+    if len({m.operation_id for m in matches})!=len(matches) or len({h.match.operation_id for h in heads})!=len(heads):
+        raise ValueError("distinct native source glyphs required")
+    docs={m.occurrence.key.document for m in matches}|{h.match.occurrence.key.document for h in heads}
+    if len(docs)>1:raise ValueError("one exact source PDF required")
+    # Retain competing staff/voice scope when deciding whether a stem can
+    # anchor a flag. A shared physical rule cannot choose a direction for us.
+    claims={}
+    for h in heads:
+        for p in h.positions:
+            if not 0<=p.staff<len(staves):raise ValueError("unknown staff index")
+            for e in p.stems:claims.setdefault(e.rule.source,[]).append((h,p,e))
+    stem_groups=[]
+    for source,rows in claims.items():
+        if any(h.position is None or len(p.stems)!=1 or h.match.preferred!="notehead.filled" for h,p,e in rows):
+            continue
+        keys={(p.staff,p.measure,e.direction) for h,p,e in rows}
+        if len(keys)!=1:continue
+        i,measure,direction=keys.pop()
+        stem_groups.append((i,measure,direction,rows[0][2].rule,tuple(sorted(h.match.operation_id for h,p,e in rows))))
+    relations=[]
+    for m in matches:
+        if m.preferred not in SUPPORTED or m.status!="preferred":continue
+        candidates=[]
+        conflict=None
+        if m.box is None:
+            relations.append(GlyphRelation(m,()));continue
+        x,y,a,b=m.box;ox,oy=m.occurrence.origin
+        if m.preferred in FLAGS:
+            for i,measure,direction,r,ids in stem_groups:
+                s=staves[i].spacing
+                sx=(r.x0+r.x1)/2;sy=r.y0 if direction=="up" else r.y1
+                dx=abs(ox-sx)/s;dy=abs(oy-sy)/s
+                inward=(b-sy if direction=="up" else sy-y)/s
+                if dx>.22 or dy>.30 or inward<.6:continue
+                if abs(x-sx)>1.0*s and abs(a-sx)>1.0*s:continue
+                candidates.append(Attachment(i,measure,ids,r.source,dx,dy))
+        else:
+            for h in heads:
+                if h.match.box is None:continue
+                for p in h.positions:
+                    sf=staves[p.staff];s=sf.spacing
+                    l,t,r,z=h.match.box;cx=(l+r)/2;cy=sf.top+p.step*s/2
+                    refs=[iv.reference for iv in intervals.get(p.staff,())
+                          if iv.left<=min(x,l) and max(a,r)<=iv.right]
+                    if len(refs)!=1:continue
+                    if m.preferred in ACCIDENTALS:
+                        dx=(l-a)/s;dy=abs(oy-cy)/s
+                        if not -.18<=dx<=1.55 or dy>.20 or ox>=cx:continue
+                    else:
+                        # Augmentation dots lie just to the right of a head.
+                        # For a note on a line, neighboring spaces are possible.
+                        # Do not use above/below articulation geometry as a dot.
+                        dx=(x-r)/s
+                        positions=(cy,) if p.step%2 else (cy-.5*s,cy+.5*s)
+                        dy=min(abs((y+b)/2-v)/s for v in positions)
+                        if not -.08<=dx<=1.2 or dy>.16:continue
+                    candidates.append(Attachment(p.staff,p.measure,(h.match.operation_id,),None,abs(dx),dy,refs[0]))
+                    if h.position is None:conflict="ambiguous-head-placement"
+        candidates=tuple(sorted(candidates,key=lambda c:(c.staff,c.head_ids,c.stem or "")))
+        relations.append(GlyphRelation(m,candidates,conflict))
+    # More than one independent mark of the same family on one physical
+    # target is unresolved, rather than silently accepting conflicting glyphs.
+    owners={}
+    for i,rel in enumerate(relations):
+        for c in rel.candidates:
+            family="flag" if rel.mark.preferred in FLAGS else "accidental" if rel.mark.preferred in ACCIDENTALS else "dot"
+            target=(family,c.stem if family=="flag" else c.head_ids)
+            owners.setdefault(target,set()).add(i)
+    collisions={i for indexes in owners.values() if len(indexes)>1 for i in indexes}
+    result=[]
+    for i,rel in enumerate(relations):
+        conflict="competing-marks" if i in collisions else rel.conflict
+        if rel.mark.preferred in FLAGS and any(c.stem in beamed_stems for c in rel.candidates):
+            conflict="beam-and-flag"
+        result.append(replace(rel,conflict=conflict))
+    return tuple(result)
