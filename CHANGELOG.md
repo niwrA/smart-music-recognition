@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Experimental native embedded-font glyph extraction and frozen reviewed identity profiles, keeping Unicode hints distinct from semantic labels and optional reviewed or explicit-Identity TrueType outline bounds; calibrated glyph heads can use native staff/stem geometry.
 - Experimental native opening clef candidates with staff-relative reference placement and diatonic pitch annotation, plus full primary and parallel secondary beam evidence. Ignore non-drawing move-only paths in fingerprints.
 - Experimental native vector head placement with staff/ledger lattice candidates, explicit clef and measure scope, stem attachment evidence and conservative partial shared-stem groups.
 - Experimental scoped native PDF engraving-shape profiles with compound paint operations, contour-aware matching, frozen reviewed anchors and explicit abstention.

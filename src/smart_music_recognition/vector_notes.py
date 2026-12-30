@@ -10,6 +10,7 @@ from typing import Mapping, Sequence
 from .pitch_context import Pitch, staff_pitch
 from .vector_evidence import Rule, VectorStaff, BarBoundary
 from .vector_shapes import VectorShapeMatch
+from .glyph_evidence import GlyphMatch
 
 HEADS = frozenset(("notehead.filled", "notehead.open", "notehead.whole"))
 
@@ -34,7 +35,7 @@ class PositionEvidence:
 
 @dataclass(frozen=True)
 class PlacedHead:
-    match: VectorShapeMatch
+    match: VectorShapeMatch | GlyphMatch
     positions: tuple[PositionEvidence, ...]
 
     @property
@@ -108,7 +109,7 @@ def _stems(match, staff, rules, bar_sources):
     return tuple(sorted(found,key=lambda v:(v.direction,v.rule.source)))
 
 
-def place_vector_heads(matches: Sequence[VectorShapeMatch], rules: Sequence[Rule],
+def place_vector_heads(matches: Sequence[VectorShapeMatch | GlyphMatch], rules: Sequence[Rule],
                        staves: Sequence[VectorStaff], *, page: int,
                        clefs: Mapping[int,str] | None = None,
                        boundaries: Mapping[int,Sequence[BarBoundary]] | None = None,
@@ -132,6 +133,10 @@ def place_vector_heads(matches: Sequence[VectorShapeMatch], rules: Sequence[Rule
     for bs in boundaries.values():
         if any(not isfinite(b.x) for b in bs) or any(b.x<=a.x for a,b in zip(bs,bs[1:])):
             raise ValueError("boundaries must be in strictly increasing order")
+    # Source ordinals belong to different namespaces. Keep the two
+    # channels separate until a physical-symbol fusion layer exists.
+    if len({isinstance(m,GlyphMatch) for m in matches})>1:
+        raise ValueError("paint and glyph source ordinals cannot be mixed")
     if any(m.page!=page for m in matches) or len({m.operation_id for m in matches})!=len(matches):
         raise ValueError("matches must refer to distinct operations on one page")
     if len({r.source for r in rules})!=len(rules):
@@ -152,6 +157,8 @@ def place_vector_heads(matches: Sequence[VectorShapeMatch], rules: Sequence[Rule
     for m in matches:
         if m.status!="preferred" or m.preferred not in HEADS:
             continue
+        if m.box is None:
+            continue  # glyph identity alone is not geometric placement
         x0,y0,x1,y1=m.box
         if not all(isfinite(q) for q in m.box) or x0>=x1 or y0>=y1:
             raise ValueError("invalid head bounds")
