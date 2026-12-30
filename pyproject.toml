@@ -13,6 +13,7 @@ dependencies = ["numpy>=1.24", "scipy>=1.10", "Pillow>=9.5"]
 
 [project.optional-dependencies]
 vector = ["pdfplumber>=0.11", "fonttools>=4.0"]
+coverage = ["pdfplumber>=0.11", "pypdf>=5.0", "PyMuPDF>=1.24"]
 
 [project.scripts]
 smr = "smart_music_recognition.cli:main"

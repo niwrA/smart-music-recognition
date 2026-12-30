@@ -1,0 +1,313 @@
+"""Independent, region-scoped PDF paint replay; not a symbol classifier.
+
+Use a separate PDF parser and renderer from the native recognition readers.
+A paint operation is indivisible: every member must be explained. Unknown
+forms/images/shades are not admitted as semantic evidence.
+"""
+from dataclasses import dataclass, replace
+from hashlib import sha256
+from io import BytesIO
+from math import isfinite
+import numpy as np
+from .native_coverage import CoverageAudit, audit_ink_coverage
+
+_TEXT = {b'Tj', b'TJ', b"'", b'"'}
+_PATH = {b'S', b's', b'f', b'F', b'f*', b'B', b'B*', b'b', b'b*'}
+_OPAQUE = {b'Do': 'xobject', b'sh': 'shade', b'INLINE IMAGE': 'inline-image'}
+_STATE = set(b'q Q cm w J j M d ri i gs CS cs SC SCN sc scn G g RG rg K k m l c v y h re W W* n BT ET Tc Tw Tz TL Tf Tr Ts Td TD Tm T*'.split())
+
+
+class UnsupportedReplay(ValueError):
+    """The source cannot be independently inventoried within this contract."""
+
+
+@dataclass(frozen=True)
+class PaintOperation:
+    id: str
+    operator: str
+    kind: str
+    members: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RegionReplay:
+    document: str
+    page: int
+    region: tuple[float, float, float, float]
+    scale: float
+    inventory: tuple[PaintOperation, ...]
+    accounted: tuple[str, ...]
+    audit: CoverageAudit
+    differing_pixels: int
+    render_count: int
+    accounted_rules: tuple[str, ...] = ()
+
+
+def _trace(data, number):
+    """Match PDFMiner glyph/paint ordinals, including skipped and nested items."""
+    from pdfminer.pdfdevice import PDFTextDevice
+    from pdfminer.pdfinterp import PDFResourceManager, PDFPageInterpreter
+    from pdfminer.pdfpage import PDFPage
+    from pdfminer.utils import apply_matrix_pt, apply_matrix_rect
+
+    class Device(PDFTextDevice):
+        depth = 0
+
+        def begin_page(self, page, ctm):
+            _, y, _, b = apply_matrix_rect(ctm, page.mediabox)
+            self.height = abs(b-y)
+            self.glyph = self.paint = 0
+            self.events = []
+            self.lines = {}
+
+        def render_char(self, matrix, font, fontsize, scaling, rise, cid, ncs, graphicstate):
+            self.glyph += 1
+            return font.char_width(cid)*fontsize*scaling
+
+        def render_string(self, *args):
+            start = self.glyph
+            super().render_string(*args)
+            if not self.depth:
+                self.events.append(('text', tuple(f'glyph:{i}' for i in range(start+1, self.glyph+1))))
+
+        def paint_path(self, gs, stroke, fill, evenodd, raw):
+            self.paint += 1
+            member = f'paint:{self.paint}'
+            if not self.depth:
+                self.events.append(('path', (member,)))
+                if stroke and not fill and len(raw)==2 and raw[0][0]=='m' and raw[1][0]=='l':
+                    p1,p2=(apply_matrix_pt(self.ctm,tuple(seg[1:])) for seg in raw)
+                    x0,x1=sorted((p1[0],p2[0])); y0,y1=sorted((self.height-p1[1],self.height-p2[1]))
+                    self.lines[member]=(x0,y0,x1,y1)
+
+        def render_image(self, name, stream):
+            if not self.depth:
+                self.events.append(('inline-image', ()))
+
+    class Interpreter(PDFPageInterpreter):
+        def do_Do(self, name):
+            if not self.device.depth:
+                self.device.events.append(('xobject', ()))
+            self.device.depth += 1
+            try:
+                super().do_Do(name)
+            finally:
+                self.device.depth -= 1
+
+        def do_sh(self, name):
+            if not self.device.depth:
+                self.device.events.append(('shade', ()))
+
+    manager=PDFResourceManager(); device=Device(manager)
+    for i,page in enumerate(PDFPage.get_pages(BytesIO(data)),1):
+        if i==number:
+            Interpreter(manager,device).process_page(page)
+            return device.events, device.lines
+    raise ValueError('page out of range')
+
+
+def _check_graphics_state(resources, name):
+    """Only normal, unmasked composition; reject unknown extension state."""
+    table=resources.get('/ExtGState', {})
+    table=table.get_object() if hasattr(table,'get_object') else table
+    state=table.get(name)
+    if state is None:
+        raise UnsupportedReplay('missing graphics state')
+    state=state.get_object()
+    # Other entries may implement transfer functions, overprint, etc.
+    allowed={'/Type','/CA','/ca','/BM','/SMask','/AIS','/TK','/LW','/LC','/LJ','/ML','/D','/RI','/FL','/SA','/SM'}
+    if (set(state)-allowed or state.get('/BM','/Normal') not in ('/Normal','/Compatible')
+            or state.get('/SMask','/None')!='/None' or state.get('/AIS',False)!=False
+            or float(state.get('/CA',1))!=1 or float(state.get('/ca',1))!=1):
+        raise UnsupportedReplay('unsupported compositing graphics state')
+
+
+class PdfPaintReplay:
+    """Replay exact direct-page operations in one fixed crop.
+
+    Coordinates are unrotated top-left PDF points (media/crop boxes must
+    agree). A source/scale/crop-bound inventory is generated by alpha replay,
+    not by candidate positions or the recognition output. A full stream
+    round-trip and fully suppressed stream must pass before any certificate.
+    Use as a context manager. No source file is modified.
+    """
+    def __init__(self,path,*,page,region,scale=3,max_renders=2048):
+        import fitz
+        from pypdf import PdfReader
+        from pypdf.generic import ContentStream
+        if (not isinstance(page,int) or page<1 or len(region)!=4
+                or not all(isfinite(x) for x in (*region,scale)) or not 1<=scale<=12
+                or not isinstance(max_renders,int) or max_renders<3):
+            raise ValueError('invalid replay scope or budget')
+        with open(path,'rb') as f: data=f.read()
+        self.document=sha256(data).hexdigest(); self.page=page; self.region=tuple(region)
+        self.scale=scale; self.max_renders=max_renders; self.render_count=0
+        reader=PdfReader(BytesIO(data)); p=reader.pages[page-1]
+        if (p.rotation or p.mediabox!=p.cropbox or tuple(map(float,p.mediabox.lower_left))!=(0.,0.)
+                or float(p.get('/UserUnit',1))!=1 or p.get('/Group') is not None
+                or reader.trailer['/Root'].get('/OCProperties') is not None):
+            raise UnsupportedReplay('unsupported page coordinate or compositing context')
+        x,y,r,b=region
+        if not (0<=x<r<=float(p.mediabox.width) and 0<=y<b<=float(p.mediabox.height)
+                and (r-x)*(b-y)*scale**2<=8_000_000):
+            raise ValueError('region must be nonempty, inside page and within pixel budget')
+        stream=p.get_contents()
+        if stream is None: raise UnsupportedReplay('no content stream')
+        trace,lines=_trace(data,page)
+        self._segments=[]; operations=[]; pending=[]; modes=[]; mode=0
+        for index,(operands,operator) in enumerate(stream.operations):
+            part=ContentStream(None,reader); part.operations=[(operands,operator)]
+            chunk=part.get_data()
+            if operator in _TEXT or operator in _PATH or operator in _OPAQUE:
+                kind='text' if operator in _TEXT else 'path' if operator in _PATH else _OPAQUE[operator]
+                pos=len(operations)
+                if pos>=len(trace) or trace[pos][0]!=kind:
+                    raise UnsupportedReplay('independent source ordinal alignment failed')
+                members=trace[pos][1]
+                operations.append(PaintOperation(f'op:{index}',operator.decode('ascii'),kind,members))
+                suppressed=(b'3 Tr\n'+chunk+str(mode).encode()+b' Tr\n' if kind=='text'
+                            else (b'h\nn\n' if operator in {b's',b'b',b'b*'} else b'n\n')
+                            if kind=='path' else b'')
+                self._segments.append((b''.join(pending),chunk,suppressed));pending=[]
+            elif operator in _STATE:
+                if operator==b'q': modes.append(mode)
+                elif operator==b'Q':
+                    if not modes: raise UnsupportedReplay('unbalanced graphics state')
+                    mode=modes.pop()
+                elif operator==b'Tr':
+                    mode=int(operands[0])
+                    if mode not in (0,1,2,3):raise UnsupportedReplay('text clipping not supported')
+                elif operator==b'gs':_check_graphics_state(p['/Resources'],operands[0])
+                pending.append(chunk)
+            else:raise UnsupportedReplay(f'unsupported content operator: {operator!r}')
+        if modes or len(trace)!=len(operations):
+            raise UnsupportedReplay('unbalanced or unmatched content operations')
+        self._tail=b''.join(pending);self.operations=tuple(operations)
+        self._all=frozenset(range(len(operations)))
+        # A rule is a safe alias only if both geometry matches are unique.
+        # This deliberately leaves compound, rectangle and duplicate paths unresolved.
+        self.rule_members={}
+        import pdfplumber
+        from .vector_evidence import page_rules
+        with pdfplumber.open(BytesIO(data)) as pdf:
+            candidates={}
+            for rule in page_rules(pdf.pages[page-1]):
+                if not rule.source.startswith('line:'):continue
+                box=(rule.x0,rule.y0,rule.x1,rule.y1)
+                matches=[member for member,coords in lines.items() if max(abs(a-b) for a,b in zip(box,coords))<1e-5]
+                if len(matches)==1:candidates[rule.source]=matches[0]
+            for rule,member in candidates.items():
+                if list(candidates.values()).count(member)==1:self.rule_members[rule]=member
+        self._known_members={m for op in self.operations for m in op.members}
+        self._doc=fitz.open(stream=data,filetype='pdf')
+        self._clip=fitz.Rect(region);self._matrix=fitz.Matrix(scale,scale)
+        try:
+            self._original=self._image()
+            self._xref=self._doc.get_new_xref()
+            self._doc.update_object(self._xref,'<<>>')
+            self._doc.update_stream(self._xref,b'')
+            self._doc[page-1].set_contents(self._xref)
+            full=self._render(self._all)
+            if not np.array_equal(full,self._original):
+                raise UnsupportedReplay('serialized full replay differs from original')
+            if self._render(frozenset())[:,:,1].any():
+                raise UnsupportedReplay('suppressed stream still paints')
+        except Exception:
+            self.close()
+            raise
+
+    def close(self):
+        if not self._doc.is_closed:self._doc.close()
+
+    def __enter__(self):return self
+    def __exit__(self,*args):self.close()
+
+    def _image(self):
+        import fitz
+        if self.render_count>=self.max_renders:raise UnsupportedReplay('regional replay budget exceeded')
+        self.render_count+=1
+        pix=self._doc[self.page-1].get_pixmap(matrix=self._matrix,clip=self._clip,
+                         colorspace=fitz.csGRAY,alpha=True,annots=False)
+        return np.frombuffer(pix.samples,dtype=np.uint8).reshape(pix.height,pix.width,2)
+
+    def _render(self,active):
+        payload=b''.join(pre+(normal if i in active else suppressed)
+                         for i,(pre,normal,suppressed) in enumerate(self._segments))+self._tail
+        self._doc.update_stream(self._xref,payload)
+        return self._image()
+
+    def inventory(self):
+        """Independent alpha isolation. Includes white/overpainted marks."""
+        if hasattr(self,'_inventory'):return self._inventory
+        relevant=[]
+        def visit(lo,hi):
+            if lo==hi:return
+            if not self._render(frozenset(range(lo,hi)))[:,:,1].any():return
+            if hi-lo==1:relevant.append(lo);return
+            mid=(lo+hi)//2
+            visit(lo,mid);visit(mid,hi)
+        visit(0,len(self.operations))
+        self._inventory=tuple(relevant)
+        # A regional replay from independently discovered operations must
+        # reconstruct every original pixel, not only the thresholded mask.
+        if not np.array_equal(self._render(frozenset(relevant)),self._original):
+            del self._inventory
+            raise UnsupportedReplay('regional inventory does not reproduce original')
+        return self._inventory
+
+    def audit(self,accepted_members,*,reference):
+        """Caller supplies semantic claims, never invents source inventory.
+
+        Claims use glyph:N / paint:N or uniquely matched line:N aliases.
+        The source digest and scope are included in the returned evidence.
+        Opaque operations and incompletely claimed text shows stay unresolved.
+        """
+        supplied=tuple(accepted_members)
+        if len(set(supplied))!=len(supplied):raise ValueError('duplicate semantic claim')
+        accepted={self.rule_members.get(m,m) for m in supplied}
+        if not accepted<=self._known_members:raise ValueError('unknown source member')
+        active=self.inventory()
+        covered=tuple(i for i in active if self.operations[i].members
+                      and set(self.operations[i].members)<=accepted)
+        original=self._original
+        replay=self._render(frozenset(covered))
+        # Premultiplied grayscale on transparent canvas -> white background.
+        def ink(a):return a[:,:,1]>a[:,:,0]
+        inventory=tuple(self.operations[i] for i in active)
+        ids=tuple(self.operations[i].id for i in covered)
+        audit=audit_ink_coverage(ink(original),ink(replay),
+            source_inventory=tuple(op.id for op in inventory),accounted_sources=ids,
+            exact_masks=True,reference=reference,tolerance_pixels=0)
+        diff=int(np.count_nonzero(np.any(original!=replay,axis=2)))
+        if diff and audit.eligible:audit=replace(audit,status='unresolved')
+        covered_members={m for i in covered for m in self.operations[i].members}
+        rules=tuple(sorted(rule for rule,member in self.rule_members.items() if member in covered_members))
+        return RegionReplay(self.document,self.page,self.region,self.scale,inventory,ids,audit,diff,self.render_count,rules)
+
+
+def replay_event_rhythm_coverage(event,result,*,document,scope_reference):
+    """Bridge a complete native replay to the existing negative-mark contract.
+
+    A caller still establishes that the crop encloses the *entire* event mark
+    neighborhood, including possible beam/flag/dot attachments, and that
+    competing roles are resolved. Merely containing the event x is not enough.
+    Unlike naked raster masks, the source digest, page, and positive event
+    member inventory are checked here.
+    """
+    from .native_coverage import event_rhythm_coverage
+    if (not scope_reference.strip() or result.document!=document or result.page!=event.page or not result.audit.eligible
+            or result.differing_pixels or not result.region[0]<=event.x<=result.region[2]):
+        raise ValueError('exact matching complete source replay required')
+    members={m for op in result.inventory if op.id in result.accounted for m in op.members}
+    ids=set(event.head_ids)
+    if event.rest_id is not None:ids.add(event.rest_id)
+    ids.update(event.rhythm.flag_sources);ids.update(event.rhythm.dot_sources)
+    ids.update(i for h in event.heads for i in h.accidental_sources)
+    paths=set(event.rhythm.primary_beams)|set(event.rhythm.secondary_beams)
+    if (not {f'glyph:{i}' for i in ids}<=members
+            or not {f'paint:{i}' for i in paths}<=members
+            or (event.stem is not None and event.stem not in result.accounted_rules)):
+        raise ValueError('event positive evidence is absent from the replay')
+    provenance=(f'{scope_reference}; PDF {document} page {result.page} '
+                f'region {result.region} scale {result.scale}')
+    return event_rhythm_coverage(event,result.audit,scope_reference=provenance)

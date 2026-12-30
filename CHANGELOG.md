@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Independent regional PDF paint replay, glyph/paint/rule identity alignment, exact mask and grayscale/alpha residual checks, source-bound event coverage adapter, and bounded hairpin/chord-label annotation candidates; reject unsupported compositing and opaque unclaimed operations.
 - Experimental accent-side and vertical-gap chord evidence, bounded displaced chord vs parallel voice plan generation, exact-feasibility ranking and source-specific role/continuity priors; uncertainty and source-identity guards.
 - Experimental native whole-note stacks, displaced onset alternatives, slashed grace-group candidates, reviewed zero-time grace links and explicit voice constraints, with grace-aware MusicXML/MXL export and reference comparison.
 - Experimental native system/part grouping from text and connector evidence, frozen part alias transfer, corroborated physical measure grids, ordinal alignment, and source head ownership/count/written-pitch disagreement screening.
