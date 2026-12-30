@@ -83,3 +83,7 @@ This is a reviewed local interpretation, not a fully unattended recognition
 result or proof of the unique engraving interpretation. It does not export
 the source's accents, dynamics, chord text or faithful engraving. The source,
 reference, transcriptions and derived images are not public test fixtures.
+
+The subsequent [native voice evidence increment](native-voice-evidence.md)
+proposes and ranks separate/merged chord alternatives from independent
+accent and stem evidence, without automatically marking them exportable.

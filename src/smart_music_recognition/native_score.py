@@ -137,13 +137,15 @@ def propose_onset_columns(events,spacing):
 
 def resolve_native_parallel(events,ownership,*,part_id,measure_number,voices,
                             scope_reference,spacing,columns=None,effective_pitches=None,
-                            max_states=4096,grace_links=(),voice_constraints=None,voice_reference=None):
+                            max_states=4096,grace_links=(),voice_constraints=None,voice_reference=None,voice_priors=None,prior_reference=None,provisional=False):
     """Solve exact parallel cursors, without reassigning parts or skipping ink.
 
     Explicit columns or a provisional near-x grouping are allowed. The
     caller confirms complete event coverage, measure/time, voice capacities
     and ordering scope. Result is provisional when geometric columns are
-    used. No missing rests, tuplets or partial voice padding.
+    used, a provisional caller scope is selected, or voice priors are applied.
+    Priors are bounded source/voice utilities, not calibrated probabilities.
+    No missing rests, tuplets or partial voice padding.
     """
     es=tuple(events);voices=tuple(voices);pitches={} if effective_pitches is None else effective_pitches
     if not es or not scope_reference.strip() or not part_id or not str(measure_number) or not voices or len({v.id for v in voices})!=len(voices):
@@ -185,6 +187,11 @@ def resolve_native_parallel(events,ownership,*,part_id,measure_number,voices,
     if vc and (not voice_reference or not voice_reference.strip()):raise ValueError("reviewed event voice scope required")
     if not set(vc)<=set(by) or any(not ids or len(set(ids))!=len(ids) or not set(ids)<={v.id for v in voices} for ids in vc.values()):
         raise ValueError("invalid event voice constraint")
+    vp={} if voice_priors is None else dict(voice_priors)
+    if vp and (not prior_reference or not prior_reference.strip()):raise ValueError("voice prior provenance required")
+    if any(not isinstance(k,tuple) or len(k)!=2 or k[0] not in by or k[1] not in {v.id for v in voices}
+           or not isfinite(value) or abs(value)>.25 for k,value in vp.items()):
+        raise ValueError("bounded source-specific voice prior required")
     # Keep beams in one physical, complete source group.
     beam_events={};beam_expected={}
     for e in es:
@@ -201,8 +208,11 @@ def resolve_native_parallel(events,ownership,*,part_id,measure_number,voices,
             if not eligible or not e.rhythm.durations or len(e.rhythm.primary_beams)>1:
                 return NativeParallelRead("unresolved-event-evidence",None,None,cols)
             hs=tuple(Head(b.part_staff,h.step,h.explicit_accidental) for h in e.heads)
-            # All alternatives have equal utility, not estimated probability.
-            alternatives=tuple(EventHypothesis(2*d,hs,1.,eligible) for d in e.rhythm.durations)
+            # Equal visual evidence utility; optional role priors remain
+            # separate and are not calibrated probabilities.
+            alternatives=(tuple(EventHypothesis(2*d,hs,1.,(j,),vp.get((k,voices[j].id),0.))
+                                for d in e.rhythm.durations for j in eligible) if vp else
+                          tuple(EventHypothesis(2*d,hs,1.,eligible) for d in e.rhythm.durations))
             group=str(e.rhythm.primary_beams[0]) if e.rhythm.primary_beams else None
             members.append(EventObservation(k,i,alternatives,group))
         obs.append(OnsetColumn(i,tuple(members)))
@@ -220,10 +230,10 @@ def resolve_native_parallel(events,ownership,*,part_id,measure_number,voices,
         a=timed[g.anchor];e=all_by[g.source]
         graces.append(OwnedGrace(e,ownership.binding(e),a.voice,a.onset,
                                  tuple(pitches.get(h.id,h.pitch) for h in e.heads),g))
-    measure=ResolvedPartMeasure(part_id,str(measure_number),voices,tuple(owned),scope_reference+(" / "+voice_reference if vc else ""),
-                                "geometry-provisional" if automatic else "reviewed-columns",
+    measure=ResolvedPartMeasure(part_id,str(measure_number),voices,tuple(owned),scope_reference+(" / "+voice_reference if vc else "")+(" / "+prior_reference if vp else ""),
+                                "geometry-provisional" if automatic or provisional or vp else "reviewed-columns",
                                 tuple(sorted(graces,key=lambda e:(e.onset,e.source.x,source_id(e.source)))))
-    return NativeParallelRead("geometry-candidate" if automatic else "complete-candidate",measure,result,cols)
+    return NativeParallelRead("geometry-candidate" if automatic or provisional or vp else "complete-candidate",measure,result,cols)
 
 
 def validate_part_measure(m):
