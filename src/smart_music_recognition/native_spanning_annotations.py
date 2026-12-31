@@ -36,7 +36,9 @@ def propose_annotation_spans(scopes,staves,glyphs,paths,*,document,page,
     """Search contiguous same-part lanes without clipping at a barline.
 
     Only bounded, positive hairpin and chord/dynamic label geometries
-    are proposed; no tie/slur, lyric, rhythmic or cross-system assignment.
+    are proposed. Paired stroke hairpins also receive whole-local claims;
+    each joined lane must exist in every participating measure. There is
+    no tie/slur, lyric, rhythmic or cross-system assignment.
     Candidate sources with competing roles are omitted.
     """
     scopes=tuple(scopes);glyphs=tuple(glyphs);paths=tuple(paths);strokes=tuple(strokes)
@@ -57,32 +59,46 @@ def propose_annotation_spans(scopes,staves,glyphs,paths,*,document,page,
                or a.region[1]!=b.region[1] or a.region[3]!=b.region[3]
                for a,b in zip(ss,ss[1:])):
             continue
-        if len(ss)<2:continue
-        # The vertical lane must exist in every participating physical
-        # measure. The horizontal margins are retained at outer ends.
-        common=set((t,b) for _,t,_,b in ss[0].annotation_lanes)
-        for s in ss[1:]:common&={(t,b) for _,t,_,b in s.annotation_lanes}
-        for t,b in sorted(common):
-            region=(ss[0].region[0]+.15*spacing,t,ss[-1].region[2]-.15*spacing,b)
-            def add(role,members,box):
-                ids=tuple(s.id for s in ss if box[0]<s.region[2] and box[2]>s.region[0])
-                if len(ids)>1:
-                    candidates.append(AnnotationSpan(document,page,system,part,ids,role,tuple(sorted(members)),box))
-            for p in paths:
-                h=filled_hairpin(p,spacing=spacing,region=region)
-                if h:add('hairpin',(f'paint:{h.operation_id}',),h.box)
-            for h in stroked_hairpins(strokes,spacing=spacing,region=region):
-                add('hairpin',h.sources,h.box)
-            kw=dict(document=document,page=page,region=region,text_font_objects=text_font_objects)
-            for c in chord_label_candidates(glyphs,**kw,slash_keys=slash_keys):
-                add('chord-label',(f'glyph:{i}' for i in c.glyph_ids),c.box)
-            for c in dynamic_label_candidates(glyphs,**kw):
-                add('dynamic-label',(f'glyph:{i}' for i in c.glyph_ids),c.box)
-    # A member cannot acquire a second annotation owner or role.
+        # Partition each vertical lane into maximal contiguous runs.
+        # A narrow measure with no eligible lane need not suppress all
+        # other measures, but a candidate may never bridge that gap.
+        lane_rows=defaultdict(list)
+        for k,scope in enumerate(ss):
+            for lane in scope.annotation_lanes:
+                lane_rows[lane[1],lane[3]].append(k)
+        for (t,b),indices in sorted(lane_rows.items()):
+            runs=[]
+            for k in sorted(set(indices)):
+                if not runs or k!=runs[-1][-1]+1:runs.append([k])
+                else:runs[-1].append(k)
+            for run in runs:
+                local=[ss[k] for k in run]
+                region=(local[0].region[0]+.15*spacing,t,local[-1].region[2]-.15*spacing,b)
+                def add(role,members,box,*,allow_local=False):
+                    ids=tuple(s.id for s in local if box[0]<s.region[2] and box[2]>s.region[0])
+                    if len(ids)>1 or (allow_local and len(ids)==1):
+                        candidates.append(AnnotationSpan(document,page,system,part,ids,role,tuple(sorted(members)),box))
+                for h in stroked_hairpins(strokes,spacing=spacing,region=region):
+                    add('hairpin',h.sources,h.box,allow_local=True)
+                if len(local)<2:continue
+                for p in paths:
+                    h=filled_hairpin(p,spacing=spacing,region=region)
+                    if h:add('hairpin',(f'paint:{h.operation_id}',),h.box)
+                kw=dict(document=document,page=page,region=region,text_font_objects=text_font_objects)
+                for c in chord_label_candidates(glyphs,**kw,slash_keys=slash_keys):
+                    add('chord-label',(f'glyph:{i}' for i in c.glyph_ids),c.box)
+                for c in dynamic_label_candidates(glyphs,**kw):
+                    add('dynamic-label',(f'glyph:{i}' for i in c.glyph_ids),c.box)
+    return exclusive_annotation_spans(candidates)
+
+
+def exclusive_annotation_spans(candidates):
+    """Filter competing positive roles across independently proposed families."""
+    candidates=tuple(candidates)
     counts=defaultdict(int)
     for c in candidates:
-        for m in c.members:counts[m]+=1
-    return tuple(c for c in candidates if all(counts[m]==1 for m in c.members))
+        for m in c.members:counts[c.document,c.page,m]+=1
+    return tuple(c for c in candidates if all(counts[c.document,c.page,m]==1 for m in c.members))
 
 
 def spanning_scope_claims(scope,spans,*,document):

@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Experimental native straight note-to-note connections with independently placed endpoint anchors and exclusive annotation roles; no automatic glissando or portamento assertion.
+- Conditional native arc semantics from source-complete ordinary voice timelines and effective pitch, retaining same-pitch slurs, conditional cross-bar accidental carry, competing ties and unresolved downstream chains. Recognize local paired-stroke hairpins and join only contiguous available annotation lanes.
 - Experimental source-local filled arc ribbon recognition, retained competing endpoint placements, conservative same-part spanning claims, and explicit unresolved tie/slur semantics.
 - Joined same-part annotation lanes with independent atomic crossing dispositions; joint multi-staff replay membership, ordinary parallel-staff rhythm screens, and staff-local pitch/accidental inventory validation.
 - Corroborated native continuation key-signature fences, first-bar mark/rest search, and provisional exact-region ordinary single-staff rhythm screening with independent positive source-membership guards.

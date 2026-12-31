@@ -29,6 +29,20 @@ class SpanTests(unittest.TestCase):
         self.assertEqual(read(op).explained,(cross,))
         self.assertEqual(read(op,False).unresolved,(cross,))
         self.assertEqual(read(replace(op,members=('paint:1','glyph:2'))).unresolved,(cross,))
+    def test_local_stroke_pair_and_missing_lane(self):
+        strokes=(('line:1',((11,10),(28,8)),.3),('line:2',((11,10),(28,12)),.3))
+        # A valid local pair does not require the neighboring lane.
+        cs=propose_annotation_spans((replace(self.a,annotation_lanes=()),self.b),(SimpleNamespace(spacing=3),),(),(),document=D,page=1,strokes=strokes)
+        self.assertEqual(len(cs),1)
+        self.assertEqual(cs[0].scope_ids,(self.b.id,))
+        self.assertEqual(spanning_scope_claims(self.b,cs,document=D),('line:1','line:2'))
+        # Joining a lane across an actual missing interval is prohibited.
+        c=replace(self.b,measure=2,region=(30,0,50,30),annotation_lanes=((30.45,5,49.55,18),))
+        middle=replace(self.b,annotation_lanes=())
+        self.assertFalse(propose_annotation_spans((self.a,middle,c),(SimpleNamespace(spacing=3),),(),(self.path,),document=D,page=1))
+    def test_competing_roles_are_not_claimed(self):
+        a=self.propose()[0]
+        self.assertFalse(exclusive_annotation_spans((a,replace(a,role='unresolved-linear-connection'))))
     def test_part_and_lane_fences(self):
         self.assertFalse(self.propose((self.a,replace(self.b,part_id='Q'))))
         self.assertFalse(self.propose((self.a,replace(self.b,annotation_lanes=()))))
