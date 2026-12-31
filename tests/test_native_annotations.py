@@ -38,6 +38,25 @@ class AnnotationTests(unittest.TestCase):
         gs.append(replace(glyph(4,'C',22),outline=None))
         self.assertEqual(chord_label_candidates(gs,**kw),())
 
+    def test_slash_geometry_and_ordinary_text_roles(self):
+        self.assertTrue(slash_outline(((0,0),(1,0),(5,14),(4,14))))
+        self.assertFalse(slash_outline(((0,0),(1,0),(1,14),(0,14))))
+        self.assertFalse(slash_outline(((0,14),(1,14),(5,0),(4,0))))
+        ordinary=[glyph(i+1,c,10+i) for i,c in enumerate('Abcdef123 ABC')]
+        music=[glyph(i+20,'\ue100',10+i,2) for i in range(15)]
+        self.assertEqual(discover_text_font_objects(ordinary+music,document=D),(1,))
+
+    def test_extended_chords_dynamics_and_stroked_hairpin(self):
+        kw=dict(document=D,page=1,region=(0,10,90,30),text_font_objects=(1,))
+        gs=[glyph(i+1,c,5+4*i) for i,c in enumerate('Cm7b5')]
+        self.assertEqual(chord_label_candidates(gs,**kw)[0].label,'Cm7b5')
+        ds=[glyph(1,'m',10),glyph(2,'f',14)]
+        self.assertEqual(dynamic_label_candidates(ds,**kw)[0].label,'mf')
+        self.assertEqual(chord_label_candidates(ds,**kw),())
+        strokes=[('line:1',((0,10),(20,8)),.3),('line:2',((0,10),(20,12)),.3)]
+        self.assertEqual(stroked_hairpins(strokes,spacing=3,region=(-1,0,30,20))[0].direction,'crescendo')
+        self.assertFalse(stroked_hairpins(strokes+[('line:3',((0,10),(20,12.1)),.3)],spacing=3,region=(-1,0,30,20)))
+
     def test_reject_prose_and_unknown_font(self):
         kw=dict(document=D,page=1,region=(0,10,60,30),text_font_objects=(1,))
         self.assertEqual(chord_label_candidates([glyph(i+1,c,10+4*i) for i,c in enumerate('Fine')],**kw),())

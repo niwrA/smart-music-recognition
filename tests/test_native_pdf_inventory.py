@@ -109,6 +109,30 @@ class TestPaintReplay(unittest.TestCase):
                 replay_event_rhythm_coverage(event,p.audit(['glyph:1'],reference='partial'),
                                              document=p.document,scope_reference='partial')
 
+    def test_batch_shared_inventory_and_missed_hint(self):
+        from smart_music_recognition.native_pdf_inventory import RegionRequest
+        self.fixture(b'0 g 10 70 8 8 re f 10 70 8 8 re f 70 70 8 8 re f 10 70 70 1 re f')
+        reqs=(RegionRequest('left',(0,10,40,40),('paint:1','paint:2','paint:4'),'left'),
+              RegionRequest('right',(60,10,100,40),('paint:3','paint:4'),'right'))
+        with PdfPaintReplay(self.path,page=1,region=(0,0,100,100)) as p:
+            b=p.audit_regions(reqs)
+            self.assertFalse(b.fallback_regions)
+            self.assertTrue(all(x.audit.eligible for _,x in b.regions))
+            self.assertEqual([len(x.inventory) for _,x in b.regions],[3,2])
+            self.assertGreater(b.unscoped_ink_pixels,0)
+            self.assertEqual(b.unscoped_operation_candidates,())
+            # Deliberately omit a coincident operation from the spatial hint.
+            # Excluded-painter alpha catches it even when final pixels match.
+            p._hints[0]=(90,90,99,99)
+            c=p.audit_regions(reqs)
+            self.assertEqual(c.fallback_regions,('left',))
+            self.assertEqual([tuple(o.id for o in x.inventory) for _,x in c.regions],
+                             [tuple(o.id for o in x.inventory) for _,x in b.regions])
+            omitted=RegionRequest('left',(0,10,40,40),('paint:2','paint:4'),'omission')
+            a=p.audit_regions((omitted,)).regions[0][1]
+            self.assertFalse(a.audit.eligible)
+            self.assertEqual(a.differing_pixels,0)
+
     def test_budget_and_unknown_claim(self):
         self.fixture(b'0 g 20 70 10 10 re f')
         with PdfPaintReplay(self.path,page=1,region=(0,0,50,50),max_renders=3) as p:

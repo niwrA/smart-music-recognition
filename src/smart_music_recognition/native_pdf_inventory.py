@@ -43,6 +43,32 @@ class RegionReplay:
     accounted_rules: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class RegionRequest:
+    id: str
+    region: tuple[float,float,float,float]
+    accepted_members: tuple[str,...]
+    reference: str
+
+@dataclass(frozen=True)
+class BatchReplay:
+    regions: tuple[tuple[str,RegionReplay],...]
+    shared_groups: int
+    fallback_regions: tuple[str,...]
+    render_count: int
+    unscoped_paint_pixels: int = 0
+    unscoped_ink_pixels: int = 0
+    unscoped_operation_candidates: tuple[str,...] = ()
+
+def _union_boxes(boxes):
+    if not boxes:return None
+    return (min(b[0] for b in boxes),min(b[1] for b in boxes),
+            max(b[2] for b in boxes),max(b[3] for b in boxes))
+
+def _overlap(a,b):
+    return a[0]<b[2] and a[2]>b[0] and a[1]<b[3] and a[3]>b[1]
+
+
 def _trace(data, number):
     """Match PDFMiner glyph/paint ordinals, including skipped and nested items."""
     from pdfminer.pdfdevice import PDFTextDevice
@@ -59,22 +85,41 @@ def _trace(data, number):
             self.glyph = self.paint = 0
             self.events = []
             self.lines = {}
+            self.hints = []
+            self.text_boxes = []
 
         def render_char(self, matrix, font, fontsize, scaling, rise, cid, ncs, graphicstate):
             self.glyph += 1
-            return font.char_width(cid)*fontsize*scaling
+            advance=font.char_width(cid)*fontsize*scaling
+            # Deliberately only a scheduling hint (not an ink bound). The
+            # independently rendered complement validates every exclusion.
+            if not self.depth:
+                x,y=apply_matrix_pt(matrix,(0,rise))
+                em=max(abs(matrix[0]*fontsize*scaling),abs(matrix[3]*fontsize),1)
+                width=max(abs(matrix[0]*advance),.6*em)
+                self.text_boxes.append((x-.3*em,self.height-y-1.05*em,
+                                        x+width+.3*em,self.height-y+.4*em))
+            return advance
 
         def render_string(self, *args):
             start = self.glyph
+            self.text_boxes=[]
             super().render_string(*args)
             if not self.depth:
                 self.events.append(('text', tuple(f'glyph:{i}' for i in range(start+1, self.glyph+1))))
+                self.hints.append(_union_boxes(self.text_boxes))
 
         def paint_path(self, gs, stroke, fill, evenodd, raw):
             self.paint += 1
             member = f'paint:{self.paint}'
             if not self.depth:
                 self.events.append(('path', (member,)))
+                pts=[apply_matrix_pt(self.ctm,(x,y)) for seg in raw
+                     for x,y in zip(seg[1::2],seg[2::2])]
+                # Pad for stroke/antialiasing; complement catches exceptions.
+                pad=max(1.,abs(gs.linewidth or 0)*max(abs(v) for v in self.ctm[:4])*2)
+                self.hints.append((min(x for x,y in pts)-pad,self.height-max(y for x,y in pts)-pad,
+                                   max(x for x,y in pts)+pad,self.height-min(y for x,y in pts)+pad) if pts else None)
                 if stroke and not fill and len(raw)==2 and raw[0][0]=='m' and raw[1][0]=='l':
                     p1,p2=(apply_matrix_pt(self.ctm,tuple(seg[1:])) for seg in raw)
                     x0,x1=sorted((p1[0],p2[0])); y0,y1=sorted((self.height-p1[1],self.height-p2[1]))
@@ -83,11 +128,13 @@ def _trace(data, number):
         def render_image(self, name, stream):
             if not self.depth:
                 self.events.append(('inline-image', ()))
+                self.hints.append(None)
 
     class Interpreter(PDFPageInterpreter):
         def do_Do(self, name):
             if not self.device.depth:
                 self.device.events.append(('xobject', ()))
+                self.device.hints.append(None)
             self.device.depth += 1
             try:
                 super().do_Do(name)
@@ -97,12 +144,13 @@ def _trace(data, number):
         def do_sh(self, name):
             if not self.device.depth:
                 self.device.events.append(('shade', ()))
+                self.device.hints.append(None)
 
     manager=PDFResourceManager(); device=Device(manager)
     for i,page in enumerate(PDFPage.get_pages(BytesIO(data)),1):
         if i==number:
             Interpreter(manager,device).process_page(page)
-            return device.events, device.lines
+            return device.events, device.lines, device.hints
     raise ValueError('page out of range')
 
 
@@ -153,7 +201,7 @@ class PdfPaintReplay:
             raise ValueError('region must be nonempty, inside page and within pixel budget')
         stream=p.get_contents()
         if stream is None: raise UnsupportedReplay('no content stream')
-        trace,lines=_trace(data,page)
+        trace,lines,self._hints=_trace(data,page)
         self._segments=[]; operations=[]; pending=[]; modes=[]; mode=0
         for index,(operands,operator) in enumerate(stream.operations):
             part=ContentStream(None,reader); part.operations=[(operands,operator)]
@@ -255,22 +303,13 @@ class PdfPaintReplay:
             raise UnsupportedReplay('regional inventory does not reproduce original')
         return self._inventory
 
-    def audit(self,accepted_members,*,reference):
-        """Caller supplies semantic claims, never invents source inventory.
-
-        Claims use glyph:N / paint:N or uniquely matched line:N aliases.
-        The source digest and scope are included in the returned evidence.
-        Opaque operations and incompletely claimed text shows stay unresolved.
-        """
+    def _audit_inventory(self,active,original,replay,accepted_members,reference,region):
         supplied=tuple(accepted_members)
         if len(set(supplied))!=len(supplied):raise ValueError('duplicate semantic claim')
         accepted={self.rule_members.get(m,m) for m in supplied}
         if not accepted<=self._known_members:raise ValueError('unknown source member')
-        active=self.inventory()
         covered=tuple(i for i in active if self.operations[i].members
                       and set(self.operations[i].members)<=accepted)
-        original=self._original
-        replay=self._render(frozenset(covered))
         # Premultiplied grayscale on transparent canvas -> white background.
         def ink(a):return a[:,:,1]>a[:,:,0]
         inventory=tuple(self.operations[i] for i in active)
@@ -282,7 +321,132 @@ class PdfPaintReplay:
         if diff and audit.eligible:audit=replace(audit,status='unresolved')
         covered_members={m for i in covered for m in self.operations[i].members}
         rules=tuple(sorted(rule for rule,member in self.rule_members.items() if member in covered_members))
-        return RegionReplay(self.document,self.page,self.region,self.scale,inventory,ids,audit,diff,self.render_count,rules)
+        return RegionReplay(self.document,self.page,region,self.scale,inventory,ids,audit,diff,self.render_count,rules)
+
+    def audit(self,accepted_members,*,reference):
+        """Caller supplies semantic claims, never invents source inventory.
+
+        Claims use glyph:N / paint:N or uniquely matched line:N aliases.
+        The source digest and scope are included in the returned evidence.
+        Opaque operations and incompletely claimed text shows stay unresolved.
+        """
+        supplied=tuple(accepted_members)
+        accepted={self.rule_members.get(m,m) for m in supplied}
+        active=self.inventory()
+        covered=tuple(i for i in active if self.operations[i].members
+                      and set(self.operations[i].members)<=accepted)
+        replay=self._render(frozenset(covered))
+        return self._audit_inventory(active,self._original,replay,supplied,reference,self.region)
+
+    def refine_glyph_hints(self,glyphs):
+        """Use source outline geometry only to improve scheduling.
+
+        No recognition classifications participate; the complement still
+        verifies all exclusions. Partial text operations retain old hints.
+        """
+        glyphs=tuple(glyphs)
+        if any(g.page!=self.page or g.key.document!=self.document for g in glyphs):
+            raise ValueError('exact PDF/page glyph hints required')
+        boxes={f'glyph:{g.operation_id}':g.outline_box for g in glyphs if g.outline_box is not None}
+        for i,op in enumerate(self.operations):
+            if op.kind=='text' and op.members and all(m in boxes for m in op.members):
+                x,y,r,b=_union_boxes([boxes[m] for m in op.members])
+                self._hints[i]=(x-1,y-1,r+1,b+1)
+
+    def audit_regions(self, requests):
+        """Share page-level group replay across independently fenced regions.
+
+        Every region's predicted complement is rendered independently first.
+        If it paints, fallback to exact local bisection. Only after a zero
+        complement may shared group alpha identify a unique source in a
+        region. Final regional replay must equal original exactly.
+        """
+        import fitz
+        requests=tuple(requests)
+        if len({r.id for r in requests})!=len(requests) or not requests:
+            raise ValueError('nonempty unique regional requests required')
+        for req in requests:
+            a=tuple(req.accepted_members)
+            if (not req.id or not req.reference.strip() or len(set(a))!=len(a)
+                    or not {self.rule_members.get(m,m) for m in a}<=self._known_members):
+                raise ValueError('invalid regional source claims')
+        frame=self._clip
+        frame_px=(frame*self._matrix).irect
+        original=self._original
+        slices=[]; clips=[]
+        for req in requests:
+            rect=fitz.Rect(req.region)
+            if rect.is_empty or not frame.contains(rect):raise ValueError('region outside shared frame')
+            px=(rect*self._matrix).irect
+            # Pixel-aligned subregion of the already verified shared frame.
+            x0,y0,x1,y1=px.x0-frame_px.x0,px.y0-frame_px.y0,px.x1-frame_px.x0,px.y1-frame_px.y0
+            if not (0<=x0<x1<=original.shape[1] and 0<=y0<y1<=original.shape[0]):
+                raise ValueError('regional pixel extent outside shared frame')
+            slices.append((slice(y0,y1),slice(x0,x1)))
+            clips.append(fitz.Rect(px.x0/self.scale,px.y0/self.scale,px.x1/self.scale,px.y1/self.scale)&frame)
+        predicted=[set() for _ in requests]
+        for op,box in enumerate(self._hints):
+            for j,clip in enumerate(clips):
+                if box is None or _overlap(box,tuple(clip)):predicted[j].add(op)
+        def local(active,j):
+            # All shared tests, including exclusions and verification, use
+            # one canonical frame. Renderer results for a direct clipping
+            # rectangle can differ even with a guard band (long strokes).
+            # Slicing the canonical frame removes that ambiguity entirely.
+            return self._render(frozenset(active))[slices[j]]
+        # Independently validate exclusions before interpreting shared tests.
+        fallback=set()
+        for j,candidates in enumerate(predicted):
+            if local(self._all-candidates,j)[:,:,1].any():fallback.add(j)
+        # Greedy coloring of source operations by region incidence. A group
+        # has at most one predicted source in every validated region.
+        groups=[]; incidences={}
+        for j,ops in enumerate(predicted):
+            if j in fallback:continue
+            for op in ops:incidences.setdefault(op,set()).add(j)
+        for op,regions in sorted(incidences.items(),key=lambda v:(-len(v[1]),v[0])):
+            for active,used in groups:
+                if not (used&regions):
+                    active.append(op);used.update(regions);break
+            else:groups.append(([op],set(regions)))
+        inventories=[[] for _ in requests]
+        for active,used in groups:
+            img=self._render(frozenset(active))
+            for op in active:
+                for j in incidences[op]:
+                    if img[slices[j]][:,:,1].any():inventories[j].append(op)
+        # A failed hint is not evidence of absence; recover using exact
+        # local bisection across the full independent source inventory.
+        for j in fallback:
+            def visit(lo,hi):
+                if lo==hi:return
+                if not local(range(lo,hi),j)[:,:,1].any():return
+                if hi-lo==1:inventories[j].append(lo);return
+                mid=(lo+hi)//2;visit(lo,mid);visit(mid,hi)
+            visit(0,len(self.operations))
+        results=[]
+        for j,req in enumerate(requests):
+            active=tuple(sorted(inventories[j]));observed=original[slices[j]]
+            if not np.array_equal(local(active,j),observed):
+                raise UnsupportedReplay('shared regional inventory does not reproduce canonical frame')
+            claimed={self.rule_members.get(m,m) for m in req.accepted_members}
+            covered=tuple(i for i in active if self.operations[i].members
+                          and set(self.operations[i].members)<=claimed)
+            # If every source is covered, the independently checked full
+            # regional replay is already the accepted replay.
+            if covered==active:rendered=observed
+            else:rendered=local(covered,j)
+            results.append((req.id,self._audit_inventory(active,observed,rendered,
+                req.accepted_members,req.reference,tuple(clips[j]))))
+        occupied=np.zeros(original.shape[:2],dtype=bool)
+        for sl in slices:occupied[sl]=True
+        outside=~occupied
+        used_ops={i for ops in inventories for i in ops}
+        unscoped=tuple(op.id for i,op in enumerate(self.operations) if i not in used_ops)
+        return BatchReplay(tuple(results),len(groups),tuple(requests[j].id for j in sorted(fallback)),self.render_count,
+            int(np.count_nonzero(outside&(original[:,:,1]>0))),
+            int(np.count_nonzero(outside&(original[:,:,1]>original[:,:,0]))),unscoped)
+
 
 
 def replay_event_rhythm_coverage(event,result,*,document,scope_reference):

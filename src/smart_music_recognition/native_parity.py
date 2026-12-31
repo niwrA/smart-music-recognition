@@ -173,3 +173,65 @@ def screen_written_pitch_migrations(observed,reference,*,aligned_measures,part_i
                 overlap=sum((missing&extra).values())
                 if overlap:result.append(WrittenPitchDisagreement(str(m),src,dst,overlap))
     return tuple(result)
+
+
+@dataclass(frozen=True)
+class CoverageParityRow:
+    part_id: str
+    measure: str
+    observed_heads: int
+    reference_heads: int
+    coverage_status: str
+    written_pitch_match: bool|None
+    review_reason: str|None
+
+@dataclass(frozen=True)
+class CoverageParityAudit:
+    comparisons: tuple[CoverageParityRow,...]
+    candidate_count_matches: int
+    pitch_comparable: int
+    pitch_matches: int
+    complete_visual_candidates: int
+    complete_visual_disagreements: int
+    unresolved_source_heads: int
+
+
+def compare_coverage_parity(observed_counts,reference_counts,observed_pitches,reference_pitches,
+                            coverage,*,aligned_measures,part_ids,unresolved_source_heads):
+    """Join independently aligned diagnostic counts, pitches and visual audit.
+
+    Missing visual/pitch evidence is explicit, never equivalent to success.
+    Partial pitch lists are not scored as complete membership. A visual
+    candidate with a reference discrepancy calls for source adjudication;
+    neither source interpretation nor reference is automatically corrected.
+    """
+    aligned_measures=tuple(aligned_measures);part_ids=tuple(part_ids)
+    base=compare_head_counts(observed_counts,reference_counts,aligned_measures=aligned_measures,
+                             part_ids=part_ids,unresolved_source_heads=unresolved_source_heads)
+    scope=set(observed_counts)
+    if not set(observed_pitches)<=scope or set(reference_pitches)!=scope or not set(coverage)<=scope:
+        raise ValueError('inconsistent aligned coverage/pitch scope')
+    rows=[]
+    for p in part_ids:
+        for m in aligned_measures:
+            k=(p,m);o=observed_counts[k];r=reference_counts[k]
+            rp=Counter(reference_pitches[k])
+            if sum(rp.values())!=r or any(type(v) is not int or v<0 for v in rp.values()):
+                raise ValueError('reference pitch membership/count disagreement')
+            op=observed_pitches.get(k)
+            if op is not None:
+                op=Counter(op)
+                if any(type(v) is not int or v<0 for v in op.values()) or sum(op.values())>o:
+                    raise ValueError('observed pitch membership/count disagreement')
+            match=None if op is None or sum(op.values())!=o else op==rp
+            status=coverage.get(k,'not-audited')
+            if status not in ('complete-mask-candidate','unresolved','not-audited','coarse-clear-not-coverage'):
+                raise ValueError('unknown coverage status')
+            discrepancy=o!=r or match is False
+            reason=('source-review-complete-visual-disagreement' if status=='complete-mask-candidate' and discrepancy
+                    else 'unresolved-visual-disagreement' if discrepancy else None)
+            rows.append(CoverageParityRow(p,str(m),o,r,status,match,reason))
+    return CoverageParityAudit(tuple(rows),sum(x.observed_heads==x.reference_heads for x in rows),
+        sum(x.written_pitch_match is not None for x in rows),sum(x.written_pitch_match is True for x in rows),
+        sum(x.coverage_status=='complete-mask-candidate' for x in rows),
+        sum(x.review_reason=='source-review-complete-visual-disagreement' for x in rows),base.unresolved_source_heads)
