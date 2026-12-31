@@ -7,7 +7,7 @@ independently; a syntactically valid label does not prove harmonic function.
 from dataclasses import dataclass
 from math import isfinite
 import re
-from .glyph_evidence import GlyphKey
+from .glyph_evidence import GlyphKey, GlyphMatch
 from .vector_shapes import PaintedPath
 
 @dataclass(frozen=True)
@@ -93,6 +93,30 @@ def dynamic_label_candidates(glyphs,*,document,page,region,text_font_objects):
     """Common ordinary-text dynamic indications in a fenced lane."""
     return _label_candidates(glyphs,document=document,page=page,region=region,
         text_font_objects=text_font_objects,slash_keys=(),pattern=_DYNAMIC,minimum=1,candidate_type=DynamicLabelCandidate)
+
+
+def embedded_dynamic_candidates(matches,*,document,page,region,spacing):
+    """Recognize positively reviewed individual engraved dynamic glyphs.
+
+    A preferred semantic identity and its actual outline are necessary;
+    Unicode hints, nearby notes and font names cannot establish a dynamic.
+    No onset, staff assignment, velocity, or playback value is inferred.
+    """
+    matches=tuple(matches)
+    if (not isfinite(spacing) or spacing<=0
+            or any(not isinstance(m,GlyphMatch) or m.page!=page
+                   or m.occurrence.key.document!=document for m in matches)
+            or len({m.operation_id for m in matches})!=len(matches)):
+        raise ValueError('distinct same-page dynamic matches and positive spacing required')
+    out=[]
+    for m in matches:
+        if m.status!='preferred' or not m.preferred or not m.preferred.startswith('dynamic.'):continue
+        label=m.preferred.removeprefix('dynamic.')
+        if not _DYNAMIC.fullmatch(label) or m.box is None or not _inside(m.box,region):continue
+        l,t,r,b=m.box
+        if not (.25*spacing<=r-l<=8*spacing and .4*spacing<=b-t<=4*spacing):continue
+        out.append(DynamicLabelCandidate(page,document,(m.operation_id,),label,m.box))
+    return tuple(out)
 
 
 def _label_candidates(glyphs,*,document,page,region,text_font_objects,slash_keys,pattern,minimum,candidate_type):

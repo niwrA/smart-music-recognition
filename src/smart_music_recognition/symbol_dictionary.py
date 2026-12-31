@@ -6,7 +6,7 @@ templates, musical passages or a claim that every type has a detector.
 from dataclasses import dataclass
 from types import MappingProxyType
 
-DICTIONARY_VERSION = "1.6"
+DICTIONARY_VERSION = "1.7"
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,7 @@ DEFINITIONS = (
     _symbol("notehead.filled","notehead","pitch-and-duration-component","Compact dark oval; stem or other structural support",("event","chord","cue","grace"),"head-hypothesis","consensus-shape"),
     _symbol("notehead.open","notehead","pitch-and-duration-component","Hollow rounded contour",("event","chord","cue"),"hollow-head-hypothesis"),
     _symbol("notehead.whole","notehead","pitch-and-duration-component","Open wider contour; normally no stem",("event","chord"),"hollow-head-hypothesis"),
+    _symbol("notehead.slash","notehead","unpitched-written-rhythm","Diagonal rhythmic slash, possibly stemmed; not a pitched head",("event","rhythmic-notation"),"reviewed-native-identity"),
     _symbol("stem","rhythm","duration-component","Thin vertical stroke attached to head",("notehead","chord"),"support-only"),
     _symbol("flag.eighth","rhythm","duration-component","One curved appendage at free stem end",("stem",),"bidirectional-stem-hypothesis"),
     _symbol("flag.sixteenth","rhythm","duration-component","Two appendages at free stem end",("stem",)),
@@ -67,6 +68,10 @@ DEFINITIONS = (
     _symbol("ornament.fermata","ornament","performance-modifier","Arc enclosing central dot",("event","rest","barline")),
     _symbol("ornament.trill","ornament","performance-modifier","Letter-like mark with possible wavy continuation",("event",)),
     _symbol("dynamic.text","expression","volume-modifier","Character group above or below staff",("event","staff")),
+    *(_symbol("dynamic."+label,"expression","volume-modifier",
+              "Reviewed engraved dynamic character or ligature",
+              ("event","staff","annotation-lane"),"reviewed-native-identity")
+      for label in ("p","pp","ppp","pppp","f","ff","fff","ffff","mp","mf","sf","sfz","sfp","fp","rfz")),
     _symbol("expression.hairpin","expression","volume-modifier","Two diverging/converging lines",("multiple-events",)),
 )
 

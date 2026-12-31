@@ -62,4 +62,17 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual(chord_label_candidates([glyph(i+1,c,10+4*i) for i,c in enumerate('Fine')],**kw),())
         self.assertEqual(chord_label_candidates([glyph(1,'A',10,2),glyph(2,'7',14)],**kw),())
 
+    def test_embedded_dynamic_requires_positive_reviewed_identity(self):
+        from dataclasses import replace
+        from smart_music_recognition.glyph_evidence import GlyphMatch
+        g=glyph(1,'\ue522',10)
+        m=GlyphMatch(g,'preferred','dynamic.mf',(),g.outline_box)
+        kw=dict(document=D,page=1,region=(0,10,40,30),spacing=3)
+        self.assertEqual(embedded_dynamic_candidates([m],**kw)[0].label,'mf')
+        for bad in (replace(m,status='ambiguous'),replace(m,preferred='dynamic.text'),
+                    replace(m,preferred='notehead.filled'),replace(m,box=None),
+                    replace(m,box=(0,0,10,10)),replace(m,box=(10,20,10.1,20.1))):
+            self.assertFalse(embedded_dynamic_candidates([bad],**kw))
+        with self.assertRaises(ValueError):embedded_dynamic_candidates([m,m],**kw)
+
 if __name__=='__main__':unittest.main()

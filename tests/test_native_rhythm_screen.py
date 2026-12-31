@@ -60,3 +60,7 @@ class RhythmScreenTests(unittest.TestCase):
         self.assertEqual(screen(p=replace(replay,accounted_rules=('stem',))).status,'unresolved-positive-source-membership')
         self.assertEqual(screen(r=replace(read,events=(self.event,replace(e2,x=45)))).status,
                          'unresolved-parallel-onset-geometry')
+
+    def test_slash_must_not_pass_pitched_rhythm_screen(self):
+        slash=gm(2,'notehead.slash',(80,20,92,40))
+        self.assertEqual(self.screen(marks=(self.mark,slash)).status,'unsupported-rhythmic-slash')

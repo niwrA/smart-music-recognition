@@ -42,6 +42,9 @@ def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacit
         return 'unresolved-visual',()
     foreign=foreign_overlap_members(scope,replay,owned_overlaps)
     ids={int(m.split(':')[1]) for op in replay.inventory for m in op.members if m.startswith('glyph:') and m not in foreign}
+    if any(m.operation_id in ids and (m.preferred=='notehead.slash' or
+           any(a[0]=='notehead.slash' for a in m.alternatives)) for m in matches):
+        return 'unsupported-rhythmic-slash',()
     rhythmic={m.operation_id for m in matches if m.status=='preferred' and m.preferred in RHYTHMIC_GLYPHS and m.operation_id in ids}
     uncertain={m.operation_id for m in matches if m.status!='preferred' and m.operation_id in ids
                and (not m.alternatives or any(q[0] in RHYTHMIC_GLYPHS for q in m.alternatives))}

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from math import isfinite
 
 from .native_annotations import (filled_hairpin, stroked_hairpins,
-    chord_label_candidates, dynamic_label_candidates)
+    chord_label_candidates, dynamic_label_candidates, embedded_dynamic_candidates)
 from .native_measure_scopes import _matching_region
 
 
@@ -32,7 +32,7 @@ class SpanCrossingRead:
 
 
 def propose_annotation_spans(scopes,staves,glyphs,paths,*,document,page,
-                             text_font_objects=(),slash_keys=(),strokes=()):
+                             text_font_objects=(),slash_keys=(),strokes=(),dynamic_matches=()):
     """Search contiguous same-part lanes without clipping at a barline.
 
     Only bounded, positive hairpin and chord/dynamic label geometries
@@ -41,11 +41,14 @@ def propose_annotation_spans(scopes,staves,glyphs,paths,*,document,page,
     no tie/slur, lyric, rhythmic or cross-system assignment.
     Candidate sources with competing roles are omitted.
     """
-    scopes=tuple(scopes);glyphs=tuple(glyphs);paths=tuple(paths);strokes=tuple(strokes)
+    scopes=tuple(scopes);glyphs=tuple(glyphs);paths=tuple(paths);strokes=tuple(strokes);dynamic_matches=tuple(dynamic_matches)
     if (len({s.id for s in scopes})!=len(scopes) or any(s.page!=page for s in scopes)
             or any(g.page!=page or g.key.document!=document for g in glyphs)
             or any(p.page!=page for p in paths)):
         raise ValueError('distinct same-page scopes and source evidence required')
+    # Validate dynamic evidence even when no annotation lane is available.
+    if dynamic_matches:
+        embedded_dynamic_candidates(dynamic_matches,document=document,page=page,region=(0,0,0,0),spacing=1)
     groups=defaultdict(list)
     for s in scopes:groups[s.system,s.part_id,s.staffs].append(s)
     candidates=[]
@@ -80,6 +83,9 @@ def propose_annotation_spans(scopes,staves,glyphs,paths,*,document,page,
                         candidates.append(AnnotationSpan(document,page,system,part,ids,role,tuple(sorted(members)),box))
                 for h in stroked_hairpins(strokes,spacing=spacing,region=region):
                     add('hairpin',h.sources,h.box,allow_local=True)
+                for c in embedded_dynamic_candidates(dynamic_matches,document=document,page=page,
+                                                     region=region,spacing=spacing):
+                    add('dynamic:'+c.label,(f'glyph:{i}' for i in c.glyph_ids),c.box,allow_local=True)
                 if len(local)<2:continue
                 for p in paths:
                     h=filled_hairpin(p,spacing=spacing,region=region)

@@ -1,0 +1,40 @@
+import unittest
+from dataclasses import replace
+from test_glyph_relations import gm, staff, DOC
+from smart_music_recognition.vector_evidence import Rule
+from smart_music_recognition.native_measure_scopes import MeasureScope
+from smart_music_recognition.native_rhythmic_slashes import read_native_slashes
+
+
+class SlashTests(unittest.TestCase):
+    def setUp(self):
+        self.scope=MeasureScope(2,0,'P',(0,),1,(10,0,180,90),(),())
+        self.mark=gm(1,'notehead.slash',(40,20,54,40))
+        self.down=Rule(40,37,40,61,'down',.8)
+        self.up=Rule(54,0,54,23,'up',.8)
+
+    def read(self,marks=None,rules=None,scopes=None,**kw):
+        return read_native_slashes((self.mark,) if marks is None else marks,
+                   (self.down,) if rules is None else rules,
+                   (self.scope,) if scopes is None else scopes,(staff(),),
+                   page=2,document=DOC,**kw)
+
+    def test_corner_attach_in_both_directions(self):
+        a=self.read()[0].preferred
+        self.assertEqual((a.staff,a.measure,a.stem,a.direction),(0,1,'down','down'))
+        self.assertEqual(self.read(rules=(self.up,))[0].preferred.direction,'up')
+        self.assertIsNone(self.read(rules=(self.up,self.down))[0].preferred)
+
+    def test_no_invented_scope_or_stem(self):
+        self.assertIsNone(self.read(rules=())[0].preferred)
+        self.assertIsNone(self.read(occupied_stems=('down',))[0].preferred)
+        self.assertIsNone(self.read(scopes=(replace(self.scope,structural_rules=('down',)),))[0].preferred)
+        self.assertIsNone(self.read(marks=(replace(self.mark,box=(40,12,54,32)),))[0].preferred)
+        self.assertIsNone(self.read(marks=(replace(self.mark,status='ambiguous'),))[0].preferred)
+        self.assertFalse(self.read(marks=(replace(self.mark,preferred='notehead.filled'),)))
+
+    def test_competing_stem_and_wrong_document(self):
+        other=gm(2,'notehead.slash',(41,20,55,40))
+        rs=self.read(marks=(self.mark,other))
+        self.assertTrue(all(r.conflict=='competing-slash-stem' and not r.preferred for r in rs))
+        with self.assertRaises(ValueError):self.read(marks=(gm(2,'notehead.slash',(40,20,54,40),doc='2'*64),))

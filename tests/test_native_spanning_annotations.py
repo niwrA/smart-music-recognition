@@ -51,3 +51,19 @@ class SpanTests(unittest.TestCase):
         cross=SourceCrossing('o',(self.a.id,self.b.id),('P','Q'),'cross-part')
         rows=((self.a.id,self.replay(self.a,op)),(self.b.id,self.replay(self.b,op)))
         self.assertEqual(classify_annotation_crossings(self.scopes,rows,(cross,),cs).unresolved,(cross,))
+
+    def test_embedded_dynamic_spans_and_exclusive_lane(self):
+        from smart_music_recognition.glyph_evidence import GlyphMatch
+        from test_native_annotations import glyph
+        g=replace(glyph(11,'\ue522',8),origin=(8,12))
+        m=GlyphMatch(g,'preferred','dynamic.f',(),g.outline_box)
+        def propose(scopes,mark=m):
+            return propose_annotation_spans(scopes,(SimpleNamespace(spacing=3),),(),(),
+                              document=D,page=1,dynamic_matches=(mark,))
+        spans=propose(self.scopes)
+        self.assertEqual(len(spans),1)
+        self.assertEqual(spans[0].role,'dynamic:f')
+        self.assertEqual(spans[0].scope_ids,(self.a.id,self.b.id))
+        self.assertFalse(propose((self.a,replace(self.b,part_id='Q'))))
+        local=replace(m,box=(12,8,16,12))
+        self.assertEqual(propose(self.scopes,local)[0].scope_ids,(self.b.id,))
