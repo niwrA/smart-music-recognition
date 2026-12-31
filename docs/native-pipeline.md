@@ -80,3 +80,32 @@ part-profile transfer, and full-document candidate inventory audits.
 The [native ornaments increment](native-ornaments.md) additionally supports
 reviewed grace-to-anchor links, whole-head stacks and explicit parallel voice
 constraints, with grace-aware MusicXML/MXL projection and comparison.
+
+## Independent native export guard
+
+The fixed-context exporter now requires a shared physical bar sequence
+across the declared parts, rejects reused or reversed physical measure
+identities, and checks reverse ownership (one physical staff per
+part-relative staff in a given system). Each declared staff must contain
+a timed event, including an explicit rest if applicable. This is a
+conservative single-source-score scope: separate source part files and
+legitimately empty cross-staff regions require an explicit richer scope
+contract rather than invented notes or rests.
+
+The generated MusicXML is independently parsed before return. The guard
+reconstructs the exact rational time cursor, validates backups and
+written durations, and compares ordered pitches, chord membership,
+rests, voice and staff, explicit accidentals, grace events, clefs,
+key, meter, and the part/measure matrix with the source-owned model.
+MXL is assembled in memory and checked for the stored mimetype,
+container rootfile, ZIP integrity and identical XML bytes before
+writing. These checks are against the declared resolved input, not a
+claim that the source was read completely, or that a third-party player
+has successfully imported it.
+
+Run the original synthetic contract and mutation tests with
+`PYTHONPATH=src python -m unittest discover -s tests -p test_native_export_guard.py`.
+The guard does not change recognition thresholds or infer slash
+durations, tuplets or ties. It deliberately refuses unsupported
+source scopes. Real-score semantic and external importer verification
+remain separate research gates.

@@ -3,10 +3,12 @@ from dataclasses import dataclass
 from fractions import Fraction
 from math import lcm
 from pathlib import Path
+from io import BytesIO
 import xml.etree.ElementTree as ET
 import zipfile
 from .native_score import validate_part_measure, source_id
 from .pitch_context import TOP
+from .native_export_guard import validate_export_source_matrix, verify_native_musicxml, verify_native_mxl
 
 CLEFS={"treble-clef":("G",2),"bass-clef":("F",4),"alto-clef":("C",3),"tenor-clef":("C",4)}
 TYPES={Fraction(4):"whole",Fraction(2):"half",Fraction(1):"quarter",
@@ -40,6 +42,7 @@ def musicxml_bytes(parts,*,measure_numbers,expected_part_ids,scope_reference,tit
     parts=tuple(parts);nums=tuple(map(str,measure_numbers))
     if not parts or not nums or len(set(nums))!=len(nums) or not scope_reference.strip() or len({p.id for p in parts})!=len(parts) or tuple(p.id for p in parts)!=tuple(expected_part_ids):
         raise ValueError("complete declared score scope required")
+    validate_export_source_matrix(parts)
     physical=set();physical_staves={};root=ET.Element("score-partwise",version="4.0")
     if title:_sub(root,"movement-title",title)
     pl=_sub(root,"part-list")
@@ -81,7 +84,9 @@ def musicxml_bytes(parts,*,measure_numbers,expected_part_ids,scope_reference,tit
                     ornaments=sorted((g for g in m.graces if g.link.anchor==source_id(timed.source)),key=lambda g:g.source.x)
                     for e in ornaments+[timed]:
                         _write_event(mm,e,div,v.id)
-    return ET.tostring(root,encoding="utf-8",xml_declaration=True)
+    xml=ET.tostring(root,encoding="utf-8",xml_declaration=True)
+    verify_native_musicxml(xml,parts)
+    return xml
 
 def _write_event(mm,e,div,voice):
     grace=hasattr(e,"link")
@@ -115,9 +120,13 @@ def write_native_score(path,parts,*,measure_numbers,expected_part_ids,scope_refe
     path=Path(path);xml=musicxml_bytes(parts,measure_numbers=measure_numbers,expected_part_ids=expected_part_ids,scope_reference=scope_reference,title=title)
     if path.suffix.lower()==".mxl":
         container=b'<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/></rootfiles></container>'
-        with zipfile.ZipFile(path,"w") as z:
+        buffer=BytesIO()
+        with zipfile.ZipFile(buffer,"w") as z:
             z.writestr("mimetype","application/vnd.recordare.musicxml",compress_type=zipfile.ZIP_STORED)
             z.writestr("META-INF/container.xml",container,compress_type=zipfile.ZIP_DEFLATED)
             z.writestr("score.musicxml",xml,compress_type=zipfile.ZIP_DEFLATED)
+        data=buffer.getvalue()
+        verify_native_mxl(data,xml)
+        path.write_bytes(data)
     elif path.suffix.lower() in (".xml",".musicxml"):path.write_bytes(xml)
     else:raise ValueError("MusicXML or MXL extension required")

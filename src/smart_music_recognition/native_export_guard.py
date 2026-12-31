@@ -1,0 +1,212 @@
+"""Independent checks for the fixed-context native MusicXML export subset.
+
+This is a serialization and declared-source-scope guard, not OMR validation.
+No unknown staff, source bar or musical event is manufactured to pass it.
+"""
+from fractions import Fraction
+import xml.etree.ElementTree as ET
+
+
+# Deliberately independent of the exporter's type-selection table.
+_TYPE = dict(zip(('whole', 'half', 'quarter', 'eighth', '16th', '32nd'),
+                 (Fraction(4, 2**i) for i in range(6))))
+_CLEF = {'treble-clef': ('G', '2'), 'bass-clef': ('F', '4'),
+         'alto-clef': ('C', '3'), 'tenor-clef': ('C', '4')}
+
+
+def validate_export_source_matrix(parts):
+    """One physical score, fixed declared staves, aligned physical bars.
+
+    This conservative subset requires at least one timed event (including
+    an explicit rest) on every declared staff in every bar. An unrepresented
+    staff is not inferred to be silent. Separate source part files and
+    deliberately empty cross-staff measures need a richer scope contract.
+    """
+    columns = None
+    reverse = {}
+    for p in parts:
+        physical = []
+        expected = set(range(1, len(p.clefs) + 1))
+        for m in p.measures:
+            if not m.events or {e.binding.part_staff for e in m.events} != expected:
+                raise ValueError('declared staff missing or outside timed measure scope')
+            if any(not set(v.staff_numbers) <= expected for v in m.voices):
+                raise ValueError('voice declares unknown staff')
+            locations = {(e.source.page, e.binding.system, e.source.measure)
+                         for e in m.events + m.graces}
+            if len(locations) != 1:
+                raise ValueError('output bar mixes physical source bars')
+            location = next(iter(locations))
+            if location[2] is None or min(location) < 0:
+                raise ValueError('physical source bar unresolved')
+            physical.append(location)
+            for e in m.events + m.graces:
+                b = e.binding
+                key = (b.page, b.system, p.id, b.part_staff)
+                if reverse.setdefault(key, b.staff) != b.staff:
+                    raise ValueError('one part staff aliases multiple physical staves')
+        if any(a >= b for a, b in zip(physical, physical[1:])):
+            raise ValueError('physical source bars reused or out of order')
+        if columns is not None and physical != columns:
+            raise ValueError('parts are not aligned to the same physical source bars')
+        columns = physical
+
+
+def _pitch(n):
+    p = n.find('pitch')
+    r = n.find('rest')
+    if n.find('unpitched') is not None or (p is None) == (r is None):
+        raise ValueError('exactly one supported pitch or rest required')
+    if p is None:
+        return None
+    step = p.findtext('step')
+    if step not in tuple('ABCDEFG'):
+        raise ValueError('invalid pitch step')
+    return step, int(p.findtext('alter', '0')), int(p.findtext('octave'))
+
+
+def _read_measure(mm, capacity):
+    """Reconstruct ordered events with an independent MusicXML cursor."""
+    div = int(mm.findtext('attributes/divisions', '0'))
+    if div <= 0 or len(mm.findall('attributes')) != 1:
+        raise ValueError('one positive divisions context required')
+    cursor = Fraction(0)
+    rows = []
+    previous_note = False
+    for n in mm:
+        if n.tag == 'attributes':
+            if previous_note or rows or cursor:
+                raise ValueError('mid-measure attributes unsupported')
+            continue
+        if n.tag == 'backup':
+            d = Fraction(int(n.findtext('duration')), div)
+            if d <= 0 or cursor != capacity or d != capacity:
+                raise ValueError('backup does not return a complete voice to zero')
+            cursor -= d
+            previous_note = False
+            continue
+        if n.tag != 'note':
+            raise ValueError('unsupported exported measure element')
+        if any(c.tag not in ('grace', 'chord', 'pitch', 'rest', 'duration',
+                              'voice', 'type', 'dot', 'accidental', 'staff') for c in n):
+            raise ValueError('unsupported exported note element')
+        g = n.find('grace')
+        grace = g is not None
+        p = _pitch(n)
+        rest = n.find('rest')
+        whole = rest is not None and rest.get('measure') == 'yes'
+        d = Fraction(0) if grace else Fraction(int(n.findtext('duration')), div)
+        if (grace and (n.find('duration') is not None or p is None or g.get('slash') not in ('yes', 'no'))
+                or not grace and d <= 0):
+            raise ValueError('invalid timed or grace event')
+        dots = len(n.findall('dot'))
+        if whole:
+            if grace or d != capacity or n.find('type') is not None or dots:
+                raise ValueError('invalid whole-measure rest')
+            written = d
+        else:
+            typ = n.findtext('type')
+            if typ not in _TYPE or dots not in (0, 1):
+                raise ValueError('unsupported written rhythm')
+            written = _TYPE[typ] * (Fraction(3, 2) if dots else 1)
+            if not grace and written != d:
+                raise ValueError('written and timed durations differ')
+        voice = n.findtext('voice')
+        staff = int(n.findtext('staff'))
+        if not voice or staff < 1:
+            raise ValueError('missing voice or staff')
+        member = (p, n.findtext('accidental'))
+        tail = (d, voice, staff, grace, g.get('slash') == 'yes' if grace else False, written, whole)
+        if n.find('chord') is not None:
+            if not previous_note or p is None or not rows or rows[-1][1:8] != tail or rows[-1][8][0][0] is None:
+                raise ValueError('chord member has no compatible immediate anchor')
+            rows[-1] = rows[-1][:8] + (rows[-1][8] + (member,),)
+        else:
+            rows.append((cursor,) + tail + ((member,),))
+            cursor += d
+        if cursor > capacity:
+            raise ValueError('voice exceeds measure capacity')
+        previous_note = True
+    if cursor != capacity:
+        raise ValueError('incomplete final voice')
+    return tuple(rows)
+
+
+def _expected_rows(m):
+    rows = []
+    for v in m.voices:
+        for e in sorted((e for e in m.events if e.voice == v.id), key=lambda e: e.onset):
+            # This identity is independently reconstructed from physical heads.
+            anchor = (f'{e.source.page}:r:{e.source.rest_id}' if e.source.rest_id is not None
+                      else f'{e.source.page}:h:' + ','.join(str(h.id) for h in e.source.heads))
+            graces = sorted((g for g in m.graces if g.link.anchor == anchor), key=lambda g: g.source.x)
+            for q in graces + [e]:
+                grace = q is not e
+                members = tuple(((p.letter, p.alter, p.octave),
+                                 {'double_sharp': 'double-sharp', 'double_flat': 'flat-flat'}.get(h.explicit_accidental, h.explicit_accidental))
+                                for h, p in zip(q.source.heads, q.pitches)) or ((None, None),)
+                rows.append((q.onset, q.duration, q.voice, q.binding.part_staff, grace,
+                             q.link.slash if grace else False, q.link.written_duration if grace else q.duration,
+                             q.source.rhythm.basis == 'whole-measure-rest', members))
+    return tuple(rows)
+
+
+def verify_native_musicxml(xml, parts):
+    """Check actual serialized semantics against the source-owned model.
+
+    Reject a different part/measure matrix, missing context, incorrect XML
+    time cursor, dropped or reassigned events, chord/rest changes, pitches,
+    written durations, explicit accidentals or grace order. Does not certify
+    visual source completeness or import into a particular application.
+    """
+    parts = tuple(parts)
+    validate_export_source_matrix(parts)
+    root = ET.fromstring(xml)
+    if root.tag != 'score-partwise':
+        raise ValueError('score-partwise export required')
+    declared = [(p.get('id'), p.findtext('part-name')) for p in root.findall('part-list/score-part')]
+    actual = root.findall('part')
+    if declared != [(p.id, p.name) for p in parts] or [p.get('id') for p in actual] != [p.id for p in parts]:
+        raise ValueError('serialized part matrix differs')
+    for p, xp in zip(parts, actual):
+        ms = xp.findall('measure')
+        if [m.get('number') for m in ms] != [m.number for m in p.measures]:
+            raise ValueError('serialized measure matrix differs')
+        capacity = Fraction(4*p.meter[0], p.meter[1])
+        for i, (m, mm) in enumerate(zip(p.measures, ms)):
+            a = mm.find('attributes')
+            if a is None:
+                raise ValueError('missing measure attributes')
+            if i == 0:
+                if (a.findtext('key/fifths') != str(p.fifths)
+                        or a.findtext('time/beats') != str(p.meter[0])
+                        or a.findtext('time/beat-type') != str(p.meter[1])
+                        or a.findtext('staves') != str(len(p.clefs))
+                        or [(c.get('number'), c.findtext('sign'), c.findtext('line')) for c in a.findall('clef')]
+                        != [(str(j), *_CLEF[c]) for j, c in enumerate(p.clefs, 1)]):
+                    raise ValueError('serialized key, meter or staff context differs')
+            elif any(c.tag != 'divisions' for c in a):
+                raise ValueError('unexpected context change')
+            if _read_measure(mm, capacity) != _expected_rows(m):
+                raise ValueError('serialized musical events differ from owned model')
+
+
+def verify_native_mxl(data, xml):
+    """Check the exact generated compressed container before publishing it."""
+    from io import BytesIO
+    import zipfile
+    with zipfile.ZipFile(BytesIO(data)) as z:
+        names = z.namelist()
+        if names != ['mimetype', 'META-INF/container.xml', 'score.musicxml']:
+            raise ValueError('unexpected or duplicate MXL members')
+        if (z.getinfo('mimetype').compress_type != zipfile.ZIP_STORED
+                or z.read('mimetype') != b'application/vnd.recordare.musicxml'):
+            raise ValueError('invalid MXL mimetype')
+        c = ET.fromstring(z.read('META-INF/container.xml'))
+        ns = '{urn:oasis:names:tc:opendocument:xmlns:container}'
+        roots = c.findall(f'{ns}rootfiles/{ns}rootfile')
+        if (c.tag != ns+'container' or len(roots) != 1
+                or roots[0].get('full-path') != 'score.musicxml'
+                or roots[0].get('media-type') != 'application/vnd.recordare.musicxml+xml'
+                or z.read('score.musicxml') != xml or z.testzip() is not None):
+            raise ValueError('MXL rootfile or integrity differs')
