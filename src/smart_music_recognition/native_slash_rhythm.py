@@ -23,6 +23,9 @@ class SlashDuration:
     page: int
     scope_id: str
     rest: int | None = None
+    staff: int | None = None
+    whole_measure_rest: bool = False
+    direction: str | None = None
 
 
 @dataclass(frozen=True)
@@ -34,8 +37,8 @@ class SlashRhythmScreen:
 
 def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
                         spacing, capacity, rule_members, filled_slash_ids,
-                        nonrhythmic_members=(), rest_read=None, reference):
-    """Test a pure, ordinary, undotted, single-voice slash measure.
+                        nonrhythmic_members=(), annotation_labels=(), rest_read=None, reference):
+    """Test an ordinary, undotted slash/rest measure, one voice per staff.
 
     ``reads`` are native rhythmic slash placements. ``rule_members`` are
     independently aligned rule-to-paint aliases from the replay reader.
@@ -55,8 +58,8 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
         raise ValueError('exact physical region and positive rhythm scope required')
     def no(reason):
         return SlashRhythmScreen(reason, (), reference)
-    if len(scope.staffs) != 1:
-        return no('unsupported-multiple-staves')
+    if not scope.staffs or len(set(scope.staffs))!=len(scope.staffs):
+        raise ValueError('distinct physical staves required')
     if any(scope.id in c.scope_ids for c in crossings):
         return no('unresolved-crossing')
     ops = {o.id:o for o in replay.inventory}
@@ -73,13 +76,32 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
             or any(m.page != scope.page or m.occurrence.key.document != replay.document for m in matches)):
         raise ValueError('distinct same-document source evidence required')
     excluded = set(nonrhythmic_members)
+    # Ordinary text annotations are independently recognized by the
+    # fenced text parser, not by the musical glyph profile. Keep the
+    # original typed evidence instead of fabricating a GlyphMatch.
+    from .native_annotations import ChordLabelCandidate, DynamicLabelCandidate, _CHORD, _DYNAMIC, _inside
+    annotations=set()
+    for c in annotation_labels:
+        if (not isinstance(c,(ChordLabelCandidate,DynamicLabelCandidate))
+                or c.document!=replay.document or c.page!=scope.page
+                or not c.glyph_ids or len(set(c.glyph_ids))!=len(c.glyph_ids)
+                or not any(_inside(c.box,lane) for lane in scope.annotation_lanes)
+                or not (_CHORD if isinstance(c,ChordLabelCandidate) else _DYNAMIC).fullmatch(c.label)
+                or (isinstance(c,ChordLabelCandidate) and len(c.label)<2)):
+            raise ValueError('exact local positive text annotation required')
+        keys={f'glyph:{i}' for i in c.glyph_ids}
+        if annotations&keys or not keys<=members:
+            raise ValueError('exclusive observed annotation membership required')
+        annotations.update(keys)
+    excluded.update(annotations)
     if not excluded <= members or any(not k.startswith('glyph:') for k in excluded):
         raise ValueError('only present reviewed nonrhythmic glyph exclusions allowed')
     def rhythmic(label):
-        return bool(label and (label.startswith(('notehead.', 'rest.', 'flag.')) or label == DOT))
+        return bool(label and (label.startswith(('notehead.', 'rest.', 'flag.', 'tuplet.')) or label == DOT))
     for key in members:
         if key.startswith('glyph:'):
             m = glyphs.get(key)
+            if m is None and key in annotations:continue
             if m is None or m.status != 'preferred' or not m.preferred:
                 return no('unknown-glyph')
             if any(rhythmic(a[0]) for a in m.alternatives if a[0] != m.preferred):
@@ -96,7 +118,7 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
     for r in local:
         m = r.mark; p = r.preferred
         if (p is None or m != glyphs[f'glyph:{m.operation_id}'] or m.box is None
-                or (p.scope_id,p.staff,p.measure) != (scope.id,scope.staffs[0],scope.measure)
+                or (p.scope_id,p.measure) != (scope.id,scope.measure) or p.staff not in scope.staffs
                 or p.direction not in ('up','down') or not isfinite(p.x)
                 or not scope.region[0] < p.x < scope.region[2]):
             return no('unresolved-slash-ownership')
@@ -122,7 +144,7 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
         if len(eligible)!=1 or eligible[0] in assigned:
             return no('unresolved-flag')
         assigned[eligible[0]]=m; claims.add(key)
-    rest_marks = {k:m for k,m in glyphs.items() if k in members and m.preferred in RESTS}
+    rest_marks = {k:m for k,m in glyphs.items() if k in members and m.preferred in RESTS.keys()|{'rest.whole'}}
     rests = []
     if rest_marks:
         if rest_read is None or rest_read.page != scope.page:
@@ -133,17 +155,33 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
             return no('unresolved-rest-membership')
         for p in placements:
             key=f'glyph:{p.mark.operation_id}'; e=p.event
-            if (p.mark != rest_marks[key] or e is None or len(p.candidates)!=1
-                    or p.candidates[0][:2] != (scope.staffs[0],scope.measure)
-                    or (e.page,e.staff,e.measure) != (scope.page,scope.staffs[0],scope.measure)
-                    or e.rest_id != p.mark.operation_id or e.rest_symbol != p.mark.preferred
-                    or e.heads or e.stem is not None or not isfinite(e.x)
-                    or not scope.region[0] < e.x < scope.region[2]
-                    or e.rhythm.conflicts or e.rhythm.dot_sources or e.rhythm.flag_sources
-                    or e.rhythm.primary_beams or e.rhythm.secondary_beams
-                    or RESTS[p.mark.preferred] not in e.rhythm.durations):
+            if (p.mark != rest_marks[key] or len(p.candidates)!=1
+                    or p.candidates[0][0] not in scope.staffs or p.candidates[0][1]!=scope.measure):
                 return no('unresolved-rest-membership')
-            claims.add(key); rests.append(e)
+            staff=p.candidates[0][0]
+            if p.mark.preferred=='rest.whole':
+                # A whole-rest glyph can also represent a full measure.
+                # Only a sole staff event may use this interpretation.
+                if (e is not None or p.reason!='unresolved-whole-or-multimeasure-rest'
+                        or p.mark.box is None
+                        or any(q.staff==staff for q,_,_ in placed)
+                        or sum(q.candidates[0][0]==staff for q in placements if len(q.candidates)==1)!=1):
+                    return no('unresolved-rest-membership')
+                x=p.mark.box[0]
+                if not isfinite(x) or not scope.region[0]<x<scope.region[2]:
+                    return no('unresolved-rest-membership')
+                rests.append((staff,x,p.mark.operation_id,cap,True))
+            else:
+                if (e is None or (e.page,e.staff,e.measure) != (scope.page,staff,scope.measure)
+                        or e.rest_id != p.mark.operation_id or e.rest_symbol != p.mark.preferred
+                        or e.heads or e.stem is not None or not isfinite(e.x)
+                        or not scope.region[0] < e.x < scope.region[2]
+                        or e.rhythm.conflicts or e.rhythm.dot_sources or e.rhythm.flag_sources
+                        or e.rhythm.primary_beams or e.rhythm.secondary_beams
+                        or RESTS[p.mark.preferred] not in e.rhythm.durations):
+                    return no('unresolved-rest-membership')
+                rests.append((staff,e.x,e.rest_id,RESTS[e.rest_symbol],False))
+            claims.add(key)
     for rule in scope.structural_rules:
         atom=rule_members.get(rule)
         if atom in members and rule in replay.accounted_rules:
@@ -152,20 +190,31 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
             excluded.add(atom)
     if claims & excluded or claims | excluded != members:
         return no('unexplained-source-member')
-    rows=sorted([(p.x,p,m) for p,m,_ in placed]+[(e.x,e,None) for e in rests],key=lambda q:q[0])
-    if any(b[0]<=a[0] for a,b in zip(rows,rows[1:])):
-        return no('ambiguous-order')
-    cursor=Fraction(0); events=[]
-    for _,p,m in rows:
-        if m is None:
-            d=RESTS[p.rest_symbol]
-            events.append(SlashDuration(None,None,cursor,d,None,replay.document,scope.page,scope.id,p.rest_id))
-        else:
-            flag=assigned.get(m.operation_id)
-            d=FLAGS[flag.preferred] if flag else Fraction(1)
-            events.append(SlashDuration(m.operation_id,p.stem,cursor,d,flag.operation_id if flag else None,
-                                        replay.document,scope.page,scope.id))
-        cursor+=d
-    if cursor!=cap:
-        return no('meter-mismatch')
+    events=[]; points=[]
+    for staff in scope.staffs:
+        rows=[(p.x,p,m) for p,m,_ in placed if p.staff==staff]
+        rows.extend((x,(rid,d,whole),None) for i,x,rid,d,whole in rests if i==staff)
+        rows.sort(key=lambda q:q[0])
+        if not rows:return no('unresolved-staff-membership')
+        if any(b[0]<=a[0] for a,b in zip(rows,rows[1:])):
+            return no('ambiguous-order')
+        cursor=Fraction(0)
+        for x,p,m in rows:
+            if m is None:
+                rid,d,whole=p
+                events.append(SlashDuration(None,None,cursor,d,None,replay.document,scope.page,scope.id,rid,staff,whole))
+            else:
+                flag=assigned.get(m.operation_id)
+                d=FLAGS[flag.preferred] if flag else Fraction(1)
+                events.append(SlashDuration(m.operation_id,p.stem,cursor,d,flag.operation_id if flag else None,
+                                            replay.document,scope.page,scope.id,staff=staff,direction=p.direction))
+                points.append((staff,cursor,x))
+            cursor+=d
+        if cursor!=cap:return no('meter-mismatch')
+    # Compare slash onsets only; centered full-measure rests need not align.
+    for j,(i,t,x) in enumerate(points):
+        for k,u,y in points[j+1:]:
+            if i==k:continue
+            if (t==u and abs(x-y)>1.2*spacing) or (t<u and x-y>.35*spacing) or (t>u and y-x>.35*spacing):
+                return no('unresolved-parallel-onset-geometry')
     return SlashRhythmScreen('unique-ordinary-slash-candidate',tuple(events),reference)

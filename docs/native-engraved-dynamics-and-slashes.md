@@ -28,12 +28,10 @@ head-centre attachment rule. It requires a unique physical part, measure,
 staff and stem. Structural rules, stems already owned by ordinary notes,
 ambiguous scope and competing slash stems do not establish ownership.
 
-This is positive placement evidence only: neither duration nor pitch is
-inferred, and no slash is entered into the ordinary pitched event model.
+This placement reader supplies positive placement evidence only: neither duration nor pitch is
+inferred, and no slash is entered into the ordinary pitched event model. The separate [slash rhythm](native-slash-rhythm.md) screen can now derive bounded ordinary slash/rest timing and a provisional notation-only projection.
 The ordinary rhythm screen explicitly abstains on local slash glyph
-evidence even if the visual inventory is complete. Future work must model
-unpitched written rhythms, flags/beams/dots, meter constraints and the
-appropriate MusicXML representation; distinguish slash notation, repeat
+evidence even if the visual inventory is complete. Future work must extend the bounded unpitched rhythm grammar to beams, dots, tuplets and mixed pitched/slash parts; distinguish slash notation, repeat
 signs and grace strokes rather than substituting pitched notes.
 
 Both components are experimental native-PDF evidence readers, not raster

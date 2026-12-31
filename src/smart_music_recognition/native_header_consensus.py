@@ -29,7 +29,7 @@ class HeaderFence:
         return RestInterval(self.left,self.right,0,self.reference)
 
 
-def propose_continuation_fences(matches,heads,staves,contexts,*,page,boundaries,min_support=3):
+def propose_continuation_fences(matches,heads,staves,contexts,*,page,boundaries,min_support=3,slash_reads=()):
     """Propose first-bar event intervals from repeated aligned key columns.
 
     Only nonempty, uninterrupted, conventional signatures are supported.
@@ -38,16 +38,18 @@ def propose_continuation_fences(matches,heads,staves,contexts,*,page,boundaries,
     body fence. No cross-system grouping, pitch carry, or meter inference.
     A head candidate must already be uniquely placed in physical bar zero.
     """
-    matches=tuple(matches);heads=tuple(heads);contexts=tuple(contexts)
+    matches=tuple(matches);heads=tuple(heads);contexts=tuple(contexts);slash_reads=tuple(slash_reads)
     if (len(boundaries)<2 or not all(isfinite(x) for x in boundaries[:2])
             or boundaries[0]>=boundaries[1] or min_support<2
             or len({c.staff for c in contexts})!=len(contexts)
             or any(not 0<=c.staff<len(staves) for c in contexts)
             or any(not isinstance(m,GlyphMatch) or m.page!=page for m in matches)
             or len({m.operation_id for m in matches})!=len(matches)
-            or any(not isinstance(h.match,GlyphMatch) or h.match.page!=page for h in heads)):
+            or any(not isinstance(h.match,GlyphMatch) or h.match.page!=page for h in heads)
+            or any(not isinstance(r.mark,GlyphMatch) or r.mark.page!=page for r in slash_reads)
+            or len({r.mark.operation_id for r in slash_reads})!=len(slash_reads)):
         raise ValueError('distinct same-page glyphs and system bounds required')
-    docs={m.occurrence.key.document for m in matches}|{h.match.occurrence.key.document for h in heads}
+    docs={m.occurrence.key.document for m in matches}|{h.match.occurrence.key.document for h in heads}|{r.mark.occurrence.key.document for r in slash_reads}
     if len(docs)>1:raise ValueError('one exact source PDF required')
     if not docs:return ()
     doc=next(iter(docs));left,right=boundaries[:2];rows=[]
@@ -68,6 +70,9 @@ def propose_continuation_fences(matches,heads,staves,contexts,*,page,boundaries,
         local.sort(key=lambda q:(q[0],q[2].operation_id))
         starts=[h.match.box[0] for h in heads if h.position is not None and h.position.staff==c.staff
                 and h.position.measure==0 and h.match.box and h.match.status=='preferred']
+        starts.extend(r.mark.box[0] for r in slash_reads if r.preferred and r.preferred.staff==c.staff
+                      and r.preferred.measure==0 and r.mark.box and r.mark.preferred=='notehead.slash'
+                      and any(m==r.mark for m in matches))
         starts.extend(l for l,r,m in local if m.preferred in RESTS and m.status=='preferred' and m.box)
         if not starts:continue
         first=min(starts)

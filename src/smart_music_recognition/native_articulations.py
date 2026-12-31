@@ -21,6 +21,7 @@ class ArticulationAnchor:
     centre_x: float
     stem_tip: tuple[float,float]|None
     direction: str|None
+    kind: str = "ordinary"
 
 @dataclass(frozen=True)
 class ArticulationAttachment:
@@ -116,7 +117,7 @@ def associate_articulations(marks,anchors,staves,*,page):
                     dx=abs(cx-a.centre_x)/s;basis='head-envelope'
                 # Gap permitted beyond outer staff lines; no broad nearest
                 # ranking. A competing event remains unresolved.
-                if dx>.48 or not .03<=gap<=2.2:continue
+                if dx>.48 or not (0 if a.kind=="rhythmic-slash" else .03)<=gap<=2.2:continue
                 candidates.append(ArticulationAttachment(page,m.operation_id,a.staff,a.measure,a.head_ids,m.preferred,side,basis,dx,gap))
         out.append(ArticulationRead(m,tuple(candidates)))
     # Duplicate same-symbol attachments on the same side of one group are

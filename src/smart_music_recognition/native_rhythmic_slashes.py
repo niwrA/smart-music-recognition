@@ -83,3 +83,42 @@ def read_native_slashes(matches, rules, scopes, staves, *, page, document, occup
         if any(len(used[c.stem])>1 for c in read.candidates):
             out[j]=replace(read,conflict='competing-slash-stem')
     return tuple(out)
+
+
+def slash_scope_claims(scope, reads, *, document):
+    """Claim only the uniquely placed slash glyph and its independent stem."""
+    claims=set()
+    for r in reads:
+        if r.mark.page!=scope.page or r.mark.occurrence.key.document!=document:
+            raise ValueError('slash belongs to another source')
+        p=r.preferred
+        if p and p.scope_id==scope.id:
+            if p.staff not in scope.staffs or p.measure!=scope.measure or p.stem in scope.structural_rules:
+                raise ValueError('slash scope differs from positive placement')
+            claims.update((f'glyph:{r.mark.operation_id}',p.stem))
+    return tuple(sorted(claims))
+
+
+def slash_articulation_anchors(reads, rules, *, page, document):
+    """Let slash anchors compete with ordinary anchors for attached marks.
+
+    These are geometric event anchors only; they do not create pitched
+    NativeEvents or establish a written duration.
+    """
+    from .native_articulations import ArticulationAnchor
+    rules=tuple(rules);reads=tuple(reads)
+    by={r.source:r for r in rules}
+    if (len(by)!=len(rules) or len({r.mark.operation_id for r in reads})!=len(reads)
+            or any(r.mark.page!=page or r.mark.occurrence.key.document!=document for r in reads)):
+        raise ValueError('unique same-page slash evidence required')
+    out=[]
+    for r in reads:
+        p=r.preferred
+        if not p:continue
+        stem=by.get(p.stem)
+        if stem is None or r.mark.box is None or p.direction not in ('up','down'):
+            raise ValueError('missing placed slash stem or box')
+        tip=((stem.x0+stem.x1)/2,stem.y0 if p.direction=='up' else stem.y1)
+        out.append(ArticulationAnchor(page,p.staff,p.measure,(r.mark.operation_id,),
+                                      r.mark.box,p.x,tip,p.direction,"rhythmic-slash"))
+    return tuple(out)

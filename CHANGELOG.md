@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Native rhythmic slash/rest grammar with complete multi-staff accounting, slash-specific articulation/header anchors, typed local text-annotation membership and independent cursor-checked notation-only MusicXML projection.
 - Guard fixed-context native export against missing declared staves, misaligned/reused source bars, reverse staff aliases, and XML/MXL serialization discrepancies via independent exact readback.
 - Reviewed native engraved dynamic ligatures with label-preserving local and spanning annotation candidates; separate rhythmic slash/stem placement evidence and explicit pitched-rhythm abstention.
 - Experimental two-pass native cross-part overlap accounting with exclusive positive source ownership, unchanged regional paint inventory and guarded foreign-member exclusions in rhythm and pitch screens.

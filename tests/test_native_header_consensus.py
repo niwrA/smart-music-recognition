@@ -53,3 +53,13 @@ class HeaderConsensusTests(unittest.TestCase):
         self.assertEqual(header_scope_claims(scope,r,document=f[0][0].occurrence.key.document),('glyph:2',))
         self.assertEqual(header_scope_claims(SimpleNamespace(page=2,measure=1,staffs=(0,)),r,document=f[0][0].occurrence.key.document),())
         with self.assertRaises(ValueError):header_scope_claims(scope,r,document='different')
+
+    def test_slash_starts_supply_header_fence(self):
+        from smart_music_recognition.native_rhythmic_slashes import SlashRead,SlashPlacement
+        f=self.fixture()
+        h=f[1].pop(0); m=replace(h.match,preferred='notehead.slash')
+        f[0][2]=m
+        r=SlashRead(m,(SlashPlacement('fixture',0,0,'stem','down',66),))
+        self.assertFalse(self.read(f))
+        self.assertEqual(len(propose_continuation_fences(*f,page=2,boundaries=(0,190),slash_reads=(r,))),3)
+        self.assertFalse(propose_continuation_fences(*f,page=2,boundaries=(0,190),slash_reads=(replace(r,conflict='ambiguous'),)))

@@ -87,4 +87,49 @@ class SlashRhythmTests(unittest.TestCase):
         a=fixture(); a['matches'][2].occurrence.key.document='wrong'
         with self.assertRaises(ValueError): screen_slash_rhythm(**a)
 
+    def test_multistaff_complete_whole_rest(self):
+        a=fixture(); a['scope'].staffs=(0,1)
+        m=N(operation_id=4,page=2,preferred='rest.whole',status='preferred',alternatives=(),
+            occurrence=N(key=N(document='synthetic')),box=(40,65,44,70))
+        a['matches'].append(m)
+        r=a['replay']; op=N(id='rest',members=('glyph:4',))
+        r.inventory+=(op,); r.accounted+=(op.id,)
+        a['rest_read']=N(page=2,placements=(N(mark=m,event=None,candidates=((1,1,'synthetic'),),
+                             reason='unresolved-whole-or-multimeasure-rest'),))
+        result=screen_slash_rhythm(**a)
+        self.assertEqual(result.status,'unique-ordinary-slash-candidate')
+        self.assertEqual((result.events[-1].staff,result.events[-1].onset,result.events[-1].duration,
+                          result.events[-1].whole_measure_rest),(1,F(0),F(3,2),True))
+        a['scope'].staffs=(0,1,2)
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-staff-membership')
+        a['scope'].staffs=(0,1)
+        a['rest_read'].placements[0].candidates=((0,1,'synthetic'),)
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-rest-membership')
+
+    def test_tuplet_cannot_be_excluded(self):
+        a=fixture(); a['matches'][2].preferred='tuplet.number'
+        a['nonrhythmic_members']=('glyph:3',)
+        self.assertEqual(screen_slash_rhythm(**a).status,'rhythmic-source-excluded')
+
+    def test_typed_local_text_annotation(self):
+        from smart_music_recognition.native_annotations import ChordLabelCandidate
+        a=fixture();a['scope'].annotation_lanes=((10,70,90,90),)
+        op=N(id='text',members=('glyph:9','glyph:10'));r=a['replay']
+        r.inventory+=(op,);r.accounted+=(op.id,)
+        self.assertEqual(screen_slash_rhythm(**a).status,'unknown-glyph')
+        label=ChordLabelCandidate(2,'synthetic',(9,10),'Am',(15,72,30,80))
+        a['annotation_labels']=(label,)
+        self.assertEqual(screen_slash_rhythm(**a).status,'unique-ordinary-slash-candidate')
+        from dataclasses import replace
+        for bad in (replace(label,document='foreign'),replace(label,box=(0,0,9,10)),
+                    replace(label,glyph_ids=(9,11)),replace(label,label='not a chord')):
+            a['annotation_labels']=(bad,)
+            with self.assertRaises(ValueError):screen_slash_rhythm(**a)
+        a['annotation_labels']=(label,label)
+        with self.assertRaises(ValueError):screen_slash_rhythm(**a)
+        a['annotation_labels']=(label,)
+        a['matches'].append(N(operation_id=9,page=2,preferred='tuplet.number',status='preferred',
+                            alternatives=(),occurrence=N(key=N(document='synthetic'))))
+        self.assertEqual(screen_slash_rhythm(**a).status,'rhythmic-source-excluded')
+
 if __name__=='__main__': unittest.main()

@@ -38,3 +38,17 @@ class SlashTests(unittest.TestCase):
         rs=self.read(marks=(self.mark,other))
         self.assertTrue(all(r.conflict=='competing-slash-stem' and not r.preferred for r in rs))
         with self.assertRaises(ValueError):self.read(marks=(gm(2,'notehead.slash',(40,20,54,40),doc='2'*64),))
+
+    def test_slash_claims_and_close_accent(self):
+        from smart_music_recognition.native_rhythmic_slashes import slash_scope_claims,slash_articulation_anchors
+        from smart_music_recognition.native_articulations import associate_articulations
+        reads=self.read()
+        self.assertEqual(slash_scope_claims(self.scope,reads,document=DOC),('down','glyph:1'))
+        self.assertFalse(slash_scope_claims(replace(self.scope,measure=2),reads,document=DOC))
+        anchors=slash_articulation_anchors(reads,(self.down,),page=2,document=DOC)
+        self.assertEqual(anchors[0].kind,'rhythmic-slash')
+        mark=gm(2,'articulation.accent',(42,15,52,19.9))
+        r=associate_articulations((mark,),anchors,(staff(),),page=2)
+        self.assertEqual(r[0].preferred.head_ids,(1,))
+        self.assertIsNone(associate_articulations((mark,),(replace(anchors[0],kind='ordinary'),),(staff(),),page=2)[0].preferred)
+        with self.assertRaises(ValueError):slash_scope_claims(self.scope,reads,document='different')
