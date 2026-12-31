@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Experimental source-local filled arc ribbon recognition, retained competing endpoint placements, conservative same-part spanning claims, and explicit unresolved tie/slur semantics.
 - Joined same-part annotation lanes with independent atomic crossing dispositions; joint multi-staff replay membership, ordinary parallel-staff rhythm screens, and staff-local pitch/accidental inventory validation.
 - Corroborated native continuation key-signature fences, first-bar mark/rest search, and provisional exact-region ordinary single-staff rhythm screening with independent positive source-membership guards.
 - Residual-led native recognition backlog with distinct source and region-incidence counts; scoped head/stem-side articulation candidates and visually placed whole-rest evidence without inferred rhythm.
