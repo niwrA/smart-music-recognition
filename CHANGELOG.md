@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Joined same-part annotation lanes with independent atomic crossing dispositions; joint multi-staff replay membership, ordinary parallel-staff rhythm screens, and staff-local pitch/accidental inventory validation.
 - Corroborated native continuation key-signature fences, first-bar mark/rest search, and provisional exact-region ordinary single-staff rhythm screening with independent positive source-membership guards.
 - Residual-led native recognition backlog with distinct source and region-incidence counts; scoped head/stem-side articulation candidates and visually placed whole-rest evidence without inferred rhythm.
 - Page-shared exact native replay with independently checked spatial exclusions, automatic physical part/measure scope proposals, source crossing and unscoped ink diagnostics, source-bound positive event claims, geometry-derived slash/text roles, extended chord/dynamic and two-stroke hairpin candidates, and coverage-aware reference comparison.

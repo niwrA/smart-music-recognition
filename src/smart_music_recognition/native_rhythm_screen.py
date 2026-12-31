@@ -1,7 +1,7 @@
-"""Provisional rhythm screen for independently complete single-staff regions.
+"""Provisional rhythm screens for independently complete part-measure regions.
 
 Exact paint accounting is necessary but not sufficient for musical
-correctness. This layer tests a narrow ordinary monophonic hypothesis;
+correctness. This layer tests narrow ordinary single-voice-per-staff hypotheses;
 it does not attest meter, voice, or MusicXML completeness.
 """
 from dataclasses import dataclass
@@ -26,58 +26,104 @@ class RhythmScreen:
     def unique(self):return self.status=='unique-ordinary-candidate'
 
 
-def screen_native_rhythm(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference):
-    """Try one voice only, using caller-supplied measure capacity.
-
-    Every positively identified rhythmic glyph in independent inventory
-    must belong to exactly one event. Crossing or unresolved evidence
-    abstains. Negative mark narrowing is provisional even after full
-    visual accounting. Whole rests may resolve only as sole events.
-    """
+def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference):
+    """Check all independent source memberships before per-staff decoding."""
     cap=Fraction(capacity);matches=tuple(matches)
     if (cap<=0 or not reference.strip() or not _matching_region(scope,replay)
             or event_read.page!=scope.page or rest_read.page!=scope.page
+            or not scope.staffs or len(set(scope.staffs))!=len(scope.staffs)
             or any(m.page!=scope.page or m.occurrence.key.document!=replay.document for m in matches)
             or len({m.operation_id for m in matches})!=len(matches)):
         raise ValueError('exact source region, matches and explicit positive capacity required')
-    def out(status,events=(),durations=()):
-        return RhythmScreen(status,tuple(events),tuple(durations),reference)
-    if len(scope.staffs)!=1:return out('unsupported-multiple-staves')
-    if any(scope.id in c.scope_ids for c in crossings):return out('unresolved-crossing')
+    if any(scope.id in c.scope_ids for c in crossings):return 'unresolved-crossing',()
     if not replay.audit.eligible or replay.differing_pixels or set(replay.accounted)!={op.id for op in replay.inventory}:
-        return out('unresolved-visual')
-    staff=scope.staffs[0]
+        return 'unresolved-visual',()
     ids={int(m.split(':')[1]) for op in replay.inventory for m in op.members if m.startswith('glyph:')}
     rhythmic={m.operation_id for m in matches if m.status=='preferred' and m.preferred in RHYTHMIC_GLYPHS and m.operation_id in ids}
     uncertain={m.operation_id for m in matches if m.status!='preferred' and m.operation_id in ids
                and (not m.alternatives or any(q[0] in RHYTHMIC_GLYPHS for q in m.alternatives))}
-    if uncertain:return out('unresolved-rhythmic-identity')
+    if uncertain:return 'unresolved-rhythmic-identity',()
     if rhythmic & set(event_read.unresolved_heads+event_read.unresolved_relations):
-        return out('unresolved-event-membership')
-    events=[e for e in (*event_read.events,*rest_read.events) if e.staff==staff and e.measure==scope.measure]
+        return 'unresolved-event-membership',()
+    events=[e for e in (*event_read.events,*rest_read.events) if e.staff in scope.staffs and e.measure==scope.measure]
     whole=[p for p in rest_read.placements if p.mark.operation_id in rhythmic and p.event is None]
-    if whole:
-        if (len(whole)!=1 or events or whole[0].reason!='unresolved-whole-or-multimeasure-rest'
-                or whole[0].mark.preferred!='rest.whole' or len(whole[0].candidates)!=1
-                or whole[0].candidates[0][:2]!=(staff,scope.measure)):
-            return out('unresolved-rest-membership')
-        events=[resolve_whole_measure_rest(whole[0],cap,scope_reference=reference)]
-    if not events:return out('unresolved-no-events')
+    for p in whole:
+        if (p.reason!='unresolved-whole-or-multimeasure-rest'
+                or p.mark.preferred!='rest.whole' or len(p.candidates)!=1
+                or p.candidates[0][0] not in scope.staffs or p.candidates[0][1]!=scope.measure
+                or any(e.staff==p.candidates[0][0] for e in events)):
+            return 'unresolved-rest-membership',()
+        events.append(resolve_whole_measure_rest(p,cap,scope_reference=reference))
+    if not events or set(e.staff for e in events)!=set(scope.staffs):return 'unresolved-no-events',()
     consumed=[i for e in events for i in (*e.head_ids,*e.rhythm.flag_sources,*e.rhythm.dot_sources,
                     *((e.rest_id,) if e.rest_id is not None else ()))]
     if len(set(consumed))!=len(consumed) or set(consumed)!=rhythmic:
-        return out('unresolved-event-membership')
+        return 'unresolved-event-membership',()
     paints={int(m.split(':')[1]) for op in replay.inventory for m in op.members if m.startswith('paint:')}
-    if paints & set(event_read.unresolved_beams):return out('unresolved-beams')
+    if paints & set(event_read.unresolved_beams):return 'unresolved-beams',()
     if any(not set(e.rhythm.primary_beams+e.rhythm.secondary_beams)<=paints for e in events):
-        return out('unresolved-beam-membership')
-    events.sort(key=lambda e:e.x)
-    if any(b.x<=a.x for a,b in zip(events,events[1:])):return out('unresolved-order')
+        return 'unresolved-beam-membership',()
     try:
         narrowed=[apply_native_rhythm_coverage(e,replay_event_rhythm_coverage(e,replay,document=replay.document,
                   scope_reference=reference+' / provisional full regional accounting')) for e in events]
     except ValueError:
-        return out('unresolved-positive-source-membership')
-    r=native_monophonic_candidates(narrowed,cap,scope_reference=reference)
-    if r.status=='unique-bounded-candidate':return out('unique-ordinary-candidate',narrowed,r.paths[0].durations)
-    return out(r.status,narrowed)
+        return 'unresolved-positive-source-membership',()
+    return 'prepared',tuple(narrowed)
+
+
+def _screen_staff(events,capacity,reference):
+    events=tuple(sorted(events,key=lambda e:e.x))
+    if any(b.x<=a.x for a,b in zip(events,events[1:])):
+        return RhythmScreen('unresolved-order',(),(),reference)
+    r=native_monophonic_candidates(events,capacity,scope_reference=reference)
+    if r.status=='unique-bounded-candidate':
+        return RhythmScreen('unique-ordinary-candidate',events,r.paths[0].durations,reference)
+    return RhythmScreen(r.status,events,(),reference)
+
+
+def screen_native_rhythm(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference):
+    """Try one voice only, with explicit capacity and exact source membership."""
+    if len(scope.staffs)!=1:return RhythmScreen('unsupported-multiple-staves',(),(),reference)
+    status,events=_prepare_scope(scope,replay,crossings,event_read,rest_read,matches,
+                                 capacity=capacity,reference=reference)
+    if status!='prepared':return RhythmScreen(status,(),(),reference)
+    return _screen_staff(events,capacity,reference)
+
+
+@dataclass(frozen=True)
+class ParallelStaffScreen:
+    status: str
+    staffs: tuple[tuple[int,RhythmScreen],...]
+    reference: str
+    @property
+    def unique(self):return self.status=='unique-parallel-staff-candidate'
+
+
+def screen_native_parallel_staffs(scope,replay,crossings,event_read,rest_read,matches,*,capacity,spacing,reference):
+    """Test one independent ordinary voice per staff in a multi-staff part.
+
+    The exact replay is checked jointly. No synthetic sub-replay, source
+    duplication, implicit voice padding or cross-staff event reassignment.
+    Each staff must consume the entire capacity. A horizontal order or
+    simultaneous pitched-onset geometry contradiction abstains.
+    """
+    from math import isfinite
+    if not isfinite(spacing) or spacing<=0:raise ValueError('positive staff spacing required')
+    if len(scope.staffs)<2:return ParallelStaffScreen('unsupported-single-staff',(),reference)
+    status,events=_prepare_scope(scope,replay,crossings,event_read,rest_read,matches,
+                                 capacity=capacity,reference=reference)
+    if status!='prepared':return ParallelStaffScreen(status,(),reference)
+    rows=tuple((i,_screen_staff((e for e in events if e.staff==i),capacity,reference)) for i in scope.staffs)
+    if any(not r.unique for _,r in rows):return ParallelStaffScreen('unresolved-staff-rhythm',rows,reference)
+    points=[]
+    for i,r in rows:
+        onset=Fraction(0)
+        for e,d in zip(r.events,r.durations):
+            if e.heads:points.append((i,onset,e.x))
+            onset+=d
+    for j,(a,t,x) in enumerate(points):
+        for b,u,y in points[j+1:]:
+            if a==b:continue
+            if (t==u and abs(x-y)>1.2*spacing) or (t<u and x-y>.35*spacing) or (t>u and y-x>.35*spacing):
+                return ParallelStaffScreen('unresolved-parallel-onset-geometry',rows,reference)
+    return ParallelStaffScreen('unique-parallel-staff-candidate',rows,reference)

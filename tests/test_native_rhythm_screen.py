@@ -44,3 +44,19 @@ class RhythmScreenTests(unittest.TestCase):
         r=self.screen(marks=(m,),read=NativeEventRead(2,(),(),(),()),rests=reads,cap=3)
         self.assertTrue(r.unique);self.assertEqual(r.durations,(F(3),))
         self.assertEqual(self.screen(marks=(self.mark,m),rests=reads,cap=4).status,'unresolved-rest-membership')
+
+    def test_parallel_staffs_joint_inventory_and_capacity(self):
+        scope=replace(self.scope,staffs=(0,1))
+        m2=gm(2,'notehead.filled',(20,46,32,54))
+        e2=replace(self.event,staff=1,heads=(replace(self.event.heads[0],id=2),),stem='stem2')
+        read=replace(self.read,events=(self.event,e2))
+        replay=replace(self.replay((self.mark,m2)),accounted_rules=('stem','stem2'))
+        def screen(r=read,p=replay,capacity=1):
+            return screen_native_parallel_staffs(scope,p,(),r,NativeRestRead(2,()),(self.mark,m2),
+                        capacity=capacity,spacing=10,reference='joint fixture')
+        self.assertTrue(screen().unique)
+        self.assertEqual(screen(capacity=2).status,'unresolved-staff-rhythm')
+        self.assertEqual(screen(r=replace(read,events=(self.event,))).status,'unresolved-no-events')
+        self.assertEqual(screen(p=replace(replay,accounted_rules=('stem',))).status,'unresolved-positive-source-membership')
+        self.assertEqual(screen(r=replace(read,events=(self.event,replace(e2,x=45)))).status,
+                         'unresolved-parallel-onset-geometry')
