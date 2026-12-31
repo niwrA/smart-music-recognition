@@ -7,6 +7,7 @@ it does not attest meter, voice, or MusicXML completeness.
 from dataclasses import dataclass
 from fractions import Fraction
 from .native_measure_scopes import _matching_region
+from .native_owned_overlap import foreign_overlap_members
 from .native_pdf_inventory import replay_event_rhythm_coverage
 from .native_events import (NativeEvent,apply_native_rhythm_coverage,
                             native_monophonic_candidates)
@@ -26,7 +27,7 @@ class RhythmScreen:
     def unique(self):return self.status=='unique-ordinary-candidate'
 
 
-def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference):
+def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference,owned_overlaps=None):
     """Check all independent source memberships before per-staff decoding."""
     cap=Fraction(capacity);matches=tuple(matches)
     if (cap<=0 or not reference.strip() or not _matching_region(scope,replay)
@@ -35,10 +36,12 @@ def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacit
             or any(m.page!=scope.page or m.occurrence.key.document!=replay.document for m in matches)
             or len({m.operation_id for m in matches})!=len(matches)):
         raise ValueError('exact source region, matches and explicit positive capacity required')
-    if any(scope.id in c.scope_ids for c in crossings):return 'unresolved-crossing',()
+    if any(scope.id in c.scope_ids for c in (*crossings, *(owned_overlaps.unresolved if owned_overlaps is not None else ()))):
+        return 'unresolved-crossing',()
     if not replay.audit.eligible or replay.differing_pixels or set(replay.accounted)!={op.id for op in replay.inventory}:
         return 'unresolved-visual',()
-    ids={int(m.split(':')[1]) for op in replay.inventory for m in op.members if m.startswith('glyph:')}
+    foreign=foreign_overlap_members(scope,replay,owned_overlaps)
+    ids={int(m.split(':')[1]) for op in replay.inventory for m in op.members if m.startswith('glyph:') and m not in foreign}
     rhythmic={m.operation_id for m in matches if m.status=='preferred' and m.preferred in RHYTHMIC_GLYPHS and m.operation_id in ids}
     uncertain={m.operation_id for m in matches if m.status!='preferred' and m.operation_id in ids
                and (not m.alternatives or any(q[0] in RHYTHMIC_GLYPHS for q in m.alternatives))}
@@ -59,10 +62,12 @@ def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacit
                     *((e.rest_id,) if e.rest_id is not None else ()))]
     if len(set(consumed))!=len(consumed) or set(consumed)!=rhythmic:
         return 'unresolved-event-membership',()
-    paints={int(m.split(':')[1]) for op in replay.inventory for m in op.members if m.startswith('paint:')}
+    paints={int(m.split(':')[1]) for op in replay.inventory for m in op.members if m.startswith('paint:') and m not in foreign}
     if paints & set(event_read.unresolved_beams):return 'unresolved-beams',()
     if any(not set(e.rhythm.primary_beams+e.rhythm.secondary_beams)<=paints for e in events):
         return 'unresolved-beam-membership',()
+    if any(e.stem in foreign or any(f'glyph:{i}' in foreign for h in e.heads for i in h.accidental_sources) for e in events):
+        return 'unresolved-foreign-event-membership',()
     try:
         narrowed=[apply_native_rhythm_coverage(e,replay_event_rhythm_coverage(e,replay,document=replay.document,
                   scope_reference=reference+' / provisional full regional accounting')) for e in events]
@@ -81,11 +86,11 @@ def _screen_staff(events,capacity,reference):
     return RhythmScreen(r.status,events,(),reference)
 
 
-def screen_native_rhythm(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference):
+def screen_native_rhythm(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference,owned_overlaps=None):
     """Try one voice only, with explicit capacity and exact source membership."""
     if len(scope.staffs)!=1:return RhythmScreen('unsupported-multiple-staves',(),(),reference)
     status,events=_prepare_scope(scope,replay,crossings,event_read,rest_read,matches,
-                                 capacity=capacity,reference=reference)
+                                 capacity=capacity,reference=reference,owned_overlaps=owned_overlaps)
     if status!='prepared':return RhythmScreen(status,(),(),reference)
     return _screen_staff(events,capacity,reference)
 
@@ -99,7 +104,7 @@ class ParallelStaffScreen:
     def unique(self):return self.status=='unique-parallel-staff-candidate'
 
 
-def screen_native_parallel_staffs(scope,replay,crossings,event_read,rest_read,matches,*,capacity,spacing,reference):
+def screen_native_parallel_staffs(scope,replay,crossings,event_read,rest_read,matches,*,capacity,spacing,reference,owned_overlaps=None):
     """Test one independent ordinary voice per staff in a multi-staff part.
 
     The exact replay is checked jointly. No synthetic sub-replay, source
@@ -111,7 +116,7 @@ def screen_native_parallel_staffs(scope,replay,crossings,event_read,rest_read,ma
     if not isfinite(spacing) or spacing<=0:raise ValueError('positive staff spacing required')
     if len(scope.staffs)<2:return ParallelStaffScreen('unsupported-single-staff',(),reference)
     status,events=_prepare_scope(scope,replay,crossings,event_read,rest_read,matches,
-                                 capacity=capacity,reference=reference)
+                                 capacity=capacity,reference=reference,owned_overlaps=owned_overlaps)
     if status!='prepared':return ParallelStaffScreen(status,(),reference)
     rows=tuple((i,_screen_staff((e for e in events if e.staff==i),capacity,reference)) for i in scope.staffs)
     if any(not r.unique for _,r in rows):return ParallelStaffScreen('unresolved-staff-rhythm',rows,reference)

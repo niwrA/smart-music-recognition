@@ -10,6 +10,7 @@ from .native_pitch import EffectivePitch,apply_native_accidental_state
 from .glyph_relations import ACCIDENTALS
 from .pitch_context import ALTER
 from .native_measure_scopes import _matching_region
+from .native_owned_overlap import foreign_overlap_members
 
 @dataclass(frozen=True)
 class PitchScreen:
@@ -20,14 +21,14 @@ class PitchScreen:
     def unique(self):return self.status in ('unique-pitch-candidate','rest-only')
 
 
-def _screen_pitch_rows(scope,replay,rows,matches,fences,*,reference):
+def _screen_pitch_rows(scope,replay,rows,matches,fences,*,reference,owned_overlaps=None):
     if any(not r.unique or not r.events for _,r in rows):
         return PitchScreen('unresolved-rhythm',(),reference)
     return _screen_pitch_event_rows(scope,replay,tuple((i,r.events) for i,r in rows),
-                                    matches,fences,reference=reference)
+                                    matches,fences,reference=reference,owned_overlaps=owned_overlaps)
 
 
-def _screen_pitch_event_rows(scope,replay,rows,matches,fences,*,reference):
+def _screen_pitch_event_rows(scope,replay,rows,matches,fences,*,reference,owned_overlaps=None):
     """Common source inventory check, with caller-established pitch order."""
     matches=tuple(matches);fences=tuple(fences)
     if (not reference.strip() or not _matching_region(scope,replay)
@@ -43,7 +44,8 @@ def _screen_pitch_event_rows(scope,replay,rows,matches,fences,*,reference):
               for e in es) for i,es in rows):
         return out('unresolved-rhythm')
     events=tuple(e for _,es in rows for e in es)
-    ids={int(m.split(':')[1]) for op in replay.inventory for m in op.members if m.startswith('glyph:')}
+    foreign=foreign_overlap_members(scope,replay,owned_overlaps)
+    ids={int(m.split(':')[1]) for op in replay.inventory for m in op.members if m.startswith('glyph:') and m not in foreign}
     head_ids=[h.id for e in events for h in e.heads]
     if len(set(head_ids))!=len(head_ids) or not set(head_ids)<=ids:
         return out('unresolved-pitch-source-membership')
@@ -79,7 +81,7 @@ def _screen_pitch_event_rows(scope,replay,rows,matches,fences,*,reference):
     return out('unique-pitch-candidate',result)
 
 
-def screen_native_pitch(scope,replay,rhythm,matches,fence,*,reference):
+def screen_native_pitch(scope,replay,rhythm,matches,fence,*,reference,owned_overlaps=None):
     """Test conventional pitch spelling conditional on a positive key fence.
 
     No key inheritance across pages, implicit zero key, chromatic
@@ -87,15 +89,15 @@ def screen_native_pitch(scope,replay,rhythm,matches,fence,*,reference):
     """
     if not rhythm.unique or len(scope.staffs)!=1:return PitchScreen('unresolved-rhythm',(),reference)
     return _screen_pitch_rows(scope,replay,((scope.staffs[0],rhythm),),matches,
-                              () if fence is None else (fence,),reference=reference)
+                              () if fence is None else (fence,),reference=reference,owned_overlaps=owned_overlaps)
 
 
-def screen_native_parallel_pitch(scope,replay,parallel,matches,fences,*,reference):
+def screen_native_parallel_pitch(scope,replay,parallel,matches,fences,*,reference,owned_overlaps=None):
     """Test a joint accidental inventory, then independent staff state."""
     if not parallel.unique:return PitchScreen('unresolved-rhythm',(),reference)
-    return _screen_pitch_rows(scope,replay,parallel.staffs,matches,fences,reference=reference)
+    return _screen_pitch_rows(scope,replay,parallel.staffs,matches,fences,reference=reference,owned_overlaps=owned_overlaps)
 
-def screen_native_polyphonic_pitch(scope,replay,polyphony,matches,fences,*,reference):
+def screen_native_polyphonic_pitch(scope,replay,polyphony,matches,fences,*,reference,owned_overlaps=None):
     """Interpret staff-local accidental state by exact reconstructed onset.
 
     Simultaneous events contribute their heads to a pitch-context group,
@@ -124,4 +126,4 @@ def screen_native_polyphonic_pitch(scope,replay,polyphony,matches,fences,*,refer
         if any(b.x<=a.x for a,b in zip(contexts,contexts[1:])) and any(e.heads for e in contexts):
             return PitchScreen('unresolved-pitch-order',(),reference)
         rows.append((staff.staff,tuple(contexts)))
-    return _screen_pitch_event_rows(scope,replay,tuple(rows),matches,fences,reference=reference)
+    return _screen_pitch_event_rows(scope,replay,tuple(rows),matches,fences,reference=reference,owned_overlaps=owned_overlaps)

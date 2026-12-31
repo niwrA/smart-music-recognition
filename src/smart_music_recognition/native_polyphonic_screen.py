@@ -163,7 +163,7 @@ def _group_aligned_wholes(events,stack_read,opposed_marks):
 
 def screen_native_polyphony(scope,replay,crossings,event_read,rest_read,matches,*,capacity,spacing,
                             reference,max_nodes=50000,max_paths=128,max_combinations=512,
-                            whole_stacks=None,competing_whole_groups=None):
+                            whole_stacks=None,competing_whole_groups=None,owned_overlaps=None):
     """Search one/two independent full voices per physical staff jointly.
 
     Reuse the exact visual and source-event membership preparation used by
@@ -174,7 +174,7 @@ def screen_native_polyphony(scope,replay,crossings,event_read,rest_read,matches,
     No reference-guided choices.
     """
     if not isfinite(spacing) or spacing<=0 or max_combinations<2:raise ValueError('positive spacing and finite combination budget required')
-    status,events=_prepare_scope(scope,replay,crossings,event_read,rest_read,matches,capacity=capacity,reference=reference)
+    status,events=_prepare_scope(scope,replay,crossings,event_read,rest_read,matches,capacity=capacity,reference=reference,owned_overlaps=owned_overlaps)
     if status!='prepared':return PolyphonicScreen(status,(),reference)
     if whole_stacks is not None and competing_whole_groups is None:
         raise ValueError('explicit stack separation evidence review required')

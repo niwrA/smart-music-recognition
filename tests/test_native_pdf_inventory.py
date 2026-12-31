@@ -140,4 +140,30 @@ class TestPaintReplay(unittest.TestCase):
         with PdfPaintReplay(self.path,page=1,region=(0,0,50,50)) as p:
             with self.assertRaises(ValueError):p.audit(['glyph:99'],reference='invalid')
 
+    def test_owned_overlap_two_pass_real_pdf(self):
+        from smart_music_recognition.native_measure_scopes import MeasureScope, audit_source_crossings
+        from smart_music_recognition.native_pdf_inventory import RegionRequest
+        from smart_music_recognition.native_owned_overlap import (propose_owned_overlaps,
+            extend_overlap_requests, confirm_owned_overlaps, foreign_overlap_members)
+        # One vertical stroke extends across the part fence, with local paint
+        # on each side. All geometry is original and unrelated to any score.
+        self.fixture(b'0 G 1 w 25 65 m 25 45 l S 0 g 8 75 4 4 re f 8 25 4 4 re f')
+        a=MeasureScope(1,0,'A',(0,),0,(0,0,100,50),(),())
+        b=MeasureScope(1,0,'B',(1,),0,(0,50,100,100),(),())
+        with PdfPaintReplay(self.path,page=1,region=(0,0,100,100)) as p:
+            alias=next(k for k,v in p.rule_members.items() if v=='paint:1')
+            claims={a.id:(alias,'paint:2'),b.id:('paint:3',)}
+            reqs=tuple(RegionRequest(s.id,s.region,claims[s.id],'fixture') for s in (a,b))
+            initial=p.audit_regions(reqs)
+            crossings=audit_source_crossings((a,b),initial.regions,structural_operation_ids=())
+            proposals=propose_owned_overlaps((a,b),initial.regions,crossings,claims,rule_members=p.rule_members)
+            self.assertEqual(len(proposals),1)
+            self.assertFalse(dict(initial.regions)[b.id].audit.eligible)
+            second=p.audit_regions(extend_overlap_requests(reqs,proposals))
+            read=confirm_owned_overlaps((a,b),second.regions,crossings,proposals)
+            self.assertFalse(read.unresolved)
+            self.assertTrue(all(r.audit.eligible for _,r in second.regions))
+            self.assertEqual(foreign_overlap_members(b,dict(second.regions)[b.id],read),{'paint:1',alias})
+            self.assertEqual(dict(initial.regions)[b.id].inventory,dict(second.regions)[b.id].inventory)
+
 if __name__=='__main__':unittest.main()
