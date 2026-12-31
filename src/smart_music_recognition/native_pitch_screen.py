@@ -5,7 +5,7 @@ or pitch. Retain the source-local signature hypothesis and require every
 recognized accidental in the audited region to be accounted for as either
 an explicit event mark or a first-bar signature member.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 from .native_pitch import EffectivePitch,apply_native_accidental_state
 from .glyph_relations import ACCIDENTALS
 from .pitch_context import ALTER
@@ -21,6 +21,14 @@ class PitchScreen:
 
 
 def _screen_pitch_rows(scope,replay,rows,matches,fences,*,reference):
+    if any(not r.unique or not r.events for _,r in rows):
+        return PitchScreen('unresolved-rhythm',(),reference)
+    return _screen_pitch_event_rows(scope,replay,tuple((i,r.events) for i,r in rows),
+                                    matches,fences,reference=reference)
+
+
+def _screen_pitch_event_rows(scope,replay,rows,matches,fences,*,reference):
+    """Common source inventory check, with caller-established pitch order."""
     matches=tuple(matches);fences=tuple(fences)
     if (not reference.strip() or not _matching_region(scope,replay)
             or any(m.page!=scope.page or m.occurrence.key.document!=replay.document for m in matches)
@@ -31,11 +39,14 @@ def _screen_pitch_rows(scope,replay,rows,matches,fences,*,reference):
         return out('unresolved-visual')
     if set(i for i,_ in rows)!=set(scope.staffs) or len(rows)!=len(scope.staffs):
         raise ValueError('rhythm belongs to different measure')
-    if any(not r.unique or not r.events or any((e.page,e.staff,e.measure)!=(scope.page,i,scope.measure)
-              for e in r.events) for i,r in rows):
+    if any(not es or any((e.page,e.staff,e.measure)!=(scope.page,i,scope.measure)
+              for e in es) for i,es in rows):
         return out('unresolved-rhythm')
-    events=tuple(e for _,r in rows for e in r.events)
+    events=tuple(e for _,es in rows for e in es)
     ids={int(m.split(':')[1]) for op in replay.inventory for m in op.members if m.startswith('glyph:')}
+    head_ids=[h.id for e in events for h in e.heads]
+    if len(set(head_ids))!=len(head_ids) or not set(head_ids)<=ids:
+        return out('unresolved-pitch-source-membership')
     actual={m.operation_id for m in matches if m.status=='preferred' and m.preferred in ACCIDENTALS and m.operation_id in ids}
     if any(m.operation_id in ids and m.status!='preferred' and
            (not m.alternatives or any(a[0] in ACCIDENTALS for a in m.alternatives)) for m in matches):
@@ -59,10 +70,10 @@ def _screen_pitch_rows(scope,replay,rows,matches,fences,*,reference):
         return out('unresolved-accidental-membership')
     if not any(e.heads for e in events):return out('rest-only')
     result=[]
-    for i,r in rows:
-        if not any(e.heads for e in r.events):continue
+    for i,es in rows:
+        if not any(e.heads for e in es):continue
         if keys.get(i) is None:return out('unresolved-key')
-        p=apply_native_accidental_state(r.events,keys[i],scope_reference=reference+' / conditional header and exact region')
+        p=apply_native_accidental_state(es,keys[i],scope_reference=reference+' / conditional header and exact region')
         result.extend(p.pitches)
     if any(h.pitch is None or h.pitch.alter is None for h in result):return out('unresolved-pitch',result)
     return out('unique-pitch-candidate',result)
@@ -83,3 +94,34 @@ def screen_native_parallel_pitch(scope,replay,parallel,matches,fences,*,referenc
     """Test a joint accidental inventory, then independent staff state."""
     if not parallel.unique:return PitchScreen('unresolved-rhythm',(),reference)
     return _screen_pitch_rows(scope,replay,parallel.staffs,matches,fences,reference=reference)
+
+def screen_native_polyphonic_pitch(scope,replay,polyphony,matches,fences,*,reference):
+    """Interpret staff-local accidental state by exact reconstructed onset.
+
+    Simultaneous events contribute their heads to a pitch-context group,
+    not a merged musical chord. Repeated spelled pitch slots in different
+    voices conservatively abstain rather than choosing an order for
+    simultaneous accidentals. Written source events remain unchanged.
+    """
+    from .native_polyphonic_screen import PolyphonicScreen
+    if not isinstance(polyphony,PolyphonicScreen) or not polyphony.unique:
+        return PitchScreen('unresolved-rhythm',(),reference)
+    rows=[]
+    for staff in polyphony.staffs:
+        by={}
+        for r in staff.events:
+            by.setdefault(r.onset,[]).append(r.event)
+        contexts=[]
+        for t,events in sorted(by.items()):
+            pitched=[e for e in events if e.heads]
+            if not pitched:continue
+            heads=tuple(h for e in pitched for h in e.heads)
+            slots=[(h.pitch.letter,h.pitch.octave) for h in heads if h.pitch is not None]
+            if len(slots)!=len(heads) or len(set(slots))!=len(slots):
+                return PitchScreen('unresolved-simultaneous-pitch-slots',(),reference)
+            contexts.append(replace(pitched[0],x=min(e.x for e in pitched),heads=heads))
+        if not contexts:contexts=[r.event for r in staff.events]
+        if any(b.x<=a.x for a,b in zip(contexts,contexts[1:])) and any(e.heads for e in contexts):
+            return PitchScreen('unresolved-pitch-order',(),reference)
+        rows.append((staff.staff,tuple(contexts)))
+    return _screen_pitch_event_rows(scope,replay,tuple(rows),matches,fences,reference=reference)

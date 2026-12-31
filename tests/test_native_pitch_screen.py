@@ -48,3 +48,17 @@ class PitchScreenTests(unittest.TestCase):
         self.assertTrue(r.unique);self.assertEqual([p.pitch.alter for p in r.pitches],[-1,0])
         r=screen_native_parallel_pitch(scope,self.replay((self.mark,m2)),parallel,(self.mark,m2),(self.fence,),reference='fixture')
         self.assertEqual(r.status,'unresolved-key')
+
+    def test_simultaneous_polyphonic_pitch_context(self):
+        from smart_music_recognition.native_polyphonic_screen import (PolyphonicScreen,StaffVoicePath,TimedNativeEvent)
+        m2=gm(2,'notehead.filled',(20,46,32,54))
+        e2=replace(self.event,heads=(replace(self.event.heads[0],id=2,pitch=Pitch('C',5,None)),))
+        path=StaffVoicePath(0,2,(TimedNativeEvent(self.event,0,F(0),F(1)),TimedNativeEvent(e2,1,F(0),F(1))))
+        poly=PolyphonicScreen('unique-polyphonic-candidate',((path,),),'fixture')
+        r=screen_native_polyphonic_pitch(self.scope,self.replay((self.mark,m2)),poly,(self.mark,m2),(self.fence,),reference='fixture')
+        self.assertTrue(r.unique)
+        self.assertEqual(tuple(p.pitch for p in r.pitches),(Pitch('B',4,-1),Pitch('C',5,0)))
+        e2=replace(e2,heads=(replace(e2.heads[0],pitch=Pitch('B',4,None)),))
+        poly=replace(poly,candidates=((replace(path,events=(path.events[0],replace(path.events[1],event=e2))),),))
+        r=screen_native_polyphonic_pitch(self.scope,self.replay((self.mark,m2)),poly,(self.mark,m2),(self.fence,),reference='fixture')
+        self.assertEqual(r.status,'unresolved-simultaneous-pitch-slots')

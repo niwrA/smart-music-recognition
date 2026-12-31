@@ -120,3 +120,13 @@ class NativeVoiceEvidenceTests(unittest.TestCase):
         r=propose_single_displaced_pair_plans(self.es,self.stacks,self.own,part_id="P",
                   capacity=4,spacing=10,grace_links=(self.link,))
         self.assertEqual(r.status,"unresolved-staff-coverage")
+
+    def test_competing_stack_group_marks_block_merging(self):
+        from types import SimpleNamespace
+        st=self.stacks.stacks[0]
+        a=SimpleNamespace(head_ids=st.head_ids)
+        good=SimpleNamespace(preferred=a,candidates=(a,))
+        unknown=SimpleNamespace(preferred=None,candidates=(a,))
+        self.assertEqual(competing_whole_stack_groups(self.stacks,(good,)),())
+        self.assertEqual(competing_whole_stack_groups(self.stacks,(good,good)),(st.head_ids,))
+        self.assertEqual(competing_whole_stack_groups(self.stacks,(unknown,)),(st.head_ids,))

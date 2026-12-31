@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Bounded source-complete ordinary native polyphony with canonical voice names, exact beam succession and joint staff onset geometry; conditional isolated whole-head stacks and simultaneous-onset accidental context.
 - Experimental native straight note-to-note connections with independently placed endpoint anchors and exclusive annotation roles; no automatic glissando or portamento assertion.
 - Conditional native arc semantics from source-complete ordinary voice timelines and effective pitch, retaining same-pitch slurs, conditional cross-bar accidental carry, competing ties and unresolved downstream chains. Recognize local paired-stroke hairpins and join only contiguous available annotation lanes.
 - Experimental source-local filled arc ribbon recognition, retained competing endpoint placements, conservative same-part spanning claims, and explicit unresolved tie/slur semantics.

@@ -390,3 +390,20 @@ def propose_vertical_stack_partitions(stack_read,accents):
         result.append(VerticalStackPartition(sources,OpposedAccentPair(st.page,st.staff,st.measure,u,l,a,b,
                                 "vertical-gap-with-opposed-accents"),biggest,displaced))
     return tuple(result)
+
+def competing_whole_stack_groups(stack_read,accents):
+    """Conservative stack split blockers from independent accent readings.
+
+    A competing attachment or multiple positive accent marks on one
+    whole stack prevents an automatic conventional grouping. Adjacent
+    displaced-stack relations are independently blocked by the caller.
+    """
+    stacks={s.head_ids for s in stack_read.stacks};by={};blocked=set()
+    for r in accents:
+        p=r.preferred
+        if p is None:
+            blocked.update(c.head_ids for c in r.candidates if c.head_ids in stacks)
+        elif p.head_ids in stacks:
+            by.setdefault(p.head_ids,[]).append(p)
+    blocked.update(k for k,marks in by.items() if len(marks)>1)
+    return tuple(sorted(blocked))
