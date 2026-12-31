@@ -1,0 +1,90 @@
+import unittest
+from fractions import Fraction as F
+from types import SimpleNamespace as N
+from smart_music_recognition.native_slash_rhythm import screen_slash_rhythm
+
+
+def fixture():
+    scope=N(id='2:0:P:1',page=2,staffs=(0,),measure=1,region=(0,0,100,100),structural_rules=('bar',))
+    def mark(i,label,box,origin):
+        return N(operation_id=i,page=2,preferred=label,status='preferred',alternatives=(),box=box,
+                 occurrence=N(key=N(document='synthetic'),origin=origin))
+    heads=[mark(1,'notehead.slash',(20,20,30,40),(20,30)),mark(2,'notehead.slash',(50,20,60,40),(50,30))]
+    flag=mark(3,'flag.eighth',(30,5,39,20),(30,5))
+    rules=[N(source='a',x0=30,x1=30,y0=5,y1=20),N(source='b',x0=60,x1=60,y0=5,y1=20)]
+    reads=[N(mark=h,preferred=N(scope_id=scope.id,staff=0,measure=1,stem=s,direction='up',x=x))
+           for h,s,x in zip(heads,('a','b'),(25,55))]
+    members=('glyph:1','glyph:2','glyph:3','paint:1','paint:2','paint:3')
+    ops=tuple(N(id=str(i),members=(m,)) for i,m in enumerate(members))
+    replay=N(page=2,document='synthetic',region=scope.region,scale=3,audit=N(eligible=True),differing_pixels=0,
+             inventory=ops,accounted=tuple(o.id for o in ops),accounted_rules=('a','b','bar'))
+    return dict(scope=scope,replay=replay,crossings=(),reads=reads,matches=heads+[flag],rules=rules,
+                spacing=10,capacity=F(3,2),filled_slash_ids=(1,2),rule_members={'a':'paint:1','b':'paint:2','bar':'paint:3'},reference='synthetic')
+
+
+class SlashRhythmTests(unittest.TestCase):
+    def test_flag_and_quarter(self):
+        r=screen_slash_rhythm(**fixture())
+        self.assertEqual(r.status,'unique-ordinary-slash-candidate')
+        self.assertEqual([(e.onset,e.duration,e.flag) for e in r.events],[(F(0),F(1,2),3),(F(1,2),F(1),None)])
+        self.assertEqual(r.events[0].scope_id,'2:0:P:1')
+    def test_meter_not_used_to_invent_rhythm(self):
+        a=fixture(); a['capacity']=2
+        self.assertEqual(screen_slash_rhythm(**a).status,'meter-mismatch')
+    def test_unknown_glyph(self):
+        a=fixture(); a['matches'].pop()
+        self.assertEqual(screen_slash_rhythm(**a).status,'unknown-glyph')
+    def test_missing_replay(self):
+        a=fixture(); a['replay'].accounted=()
+        self.assertEqual(screen_slash_rhythm(**a).status,'incomplete-replay')
+    def test_cross_part(self):
+        a=fixture(); a['crossings']=(N(scope_ids=(a['scope'].id,'foreign')),)
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-crossing')
+        a=fixture(); a['reads'][0].preferred.scope_id='foreign'
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-slash-ownership')
+    def test_missing_stem(self):
+        a=fixture(); a['replay'].accounted_rules=('b','bar')
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-stem-membership')
+    def test_stem_alias_conflict(self):
+        a=fixture(); a['rule_members']['b']='paint:1'
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-stem-membership')
+    def test_flag_conflict(self):
+        a=fixture(); a['rules'][1].x0=a['rules'][1].x1=30
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-flag')
+    def test_no_silent_paint(self):
+        a=fixture(); a['scope'].structural_rules=()
+        self.assertEqual(screen_slash_rhythm(**a).status,'unexplained-source-member')
+    def test_no_rhythmic_exclusion(self):
+        a=fixture(); a['nonrhythmic_members']=('glyph:3',)
+        self.assertEqual(screen_slash_rhythm(**a).status,'rhythmic-source-excluded')
+    def test_competing_identity(self):
+        a=fixture(); a['matches'][2].alternatives=(('notehead.filled',0),)
+        self.assertEqual(screen_slash_rhythm(**a).status,'competing-rhythmic-identity')
+    def test_dotted_not_supported(self):
+        a=fixture(); a['matches'][2].preferred='dot.augmentation'
+        self.assertEqual(screen_slash_rhythm(**a).status,'unexplained-source-member')
+    def test_explicit_rest(self):
+        a=fixture(); m=N(operation_id=4,page=2,preferred='rest.quarter',status='preferred',alternatives=(),
+                        occurrence=N(key=N(document='synthetic')),box=(40,25,44,35))
+        a['matches'].append(m); op=N(id='rest',members=('glyph:4',)); r=a['replay']
+        r.inventory+=(op,); r.accounted+=(op.id,); a['capacity']=F(5,2)
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-rest-membership')
+        e=N(page=2,staff=0,measure=1,rest_id=4,rest_symbol='rest.quarter',heads=(),stem=None,x=40,
+            rhythm=N(conflicts=(),dot_sources=(),flag_sources=(),primary_beams=(),secondary_beams=(),durations=(F(1),F(3,2))))
+        a['rest_read']=N(page=2,placements=(N(mark=m,event=e,candidates=((0,1,'synthetic'),)),))
+        r=screen_slash_rhythm(**a)
+        self.assertEqual(r.status,'unique-ordinary-slash-candidate')
+        self.assertEqual([(v.head,v.rest,v.onset,v.duration) for v in r.events],[(1,None,F(0),F(1,2)),(None,4,F(1,2),F(1)),(2,None,F(3,2),F(1))])
+        e.staff=1
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-rest-membership')
+    def test_unknown_slash_family(self):
+        a=fixture(); a['filled_slash_ids']=(1,)
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-written-slash-family')
+    def test_cannot_hide_unknown_paint(self):
+        a=fixture(); a['nonrhythmic_members']=('paint:3',)
+        with self.assertRaises(ValueError): screen_slash_rhythm(**a)
+    def test_wrong_document(self):
+        a=fixture(); a['matches'][2].occurrence.key.document='wrong'
+        with self.assertRaises(ValueError): screen_slash_rhythm(**a)
+
+if __name__=='__main__': unittest.main()
