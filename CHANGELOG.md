@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Residual-led native recognition backlog with distinct source and region-incidence counts; scoped head/stem-side articulation candidates and visually placed whole-rest evidence without inferred rhythm.
 - Page-shared exact native replay with independently checked spatial exclusions, automatic physical part/measure scope proposals, source crossing and unscoped ink diagnostics, source-bound positive event claims, geometry-derived slash/text roles, extended chord/dynamic and two-stroke hairpin candidates, and coverage-aware reference comparison.
 - Independent regional PDF paint replay, glyph/paint/rule identity alignment, exact mask and grayscale/alpha residual checks, source-bound event coverage adapter, and bounded hairpin/chord-label annotation candidates; reject unsupported compositing and opaque unclaimed operations.
 - Experimental accent-side and vertical-gap chord evidence, bounded displaced chord vs parallel voice plan generation, exact-feasibility ranking and source-specific role/continuity priors; uncertainty and source-identity guards.

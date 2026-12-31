@@ -1,0 +1,30 @@
+import unittest
+from types import SimpleNamespace
+from smart_music_recognition.native_residuals import *
+from smart_music_recognition.native_pdf_inventory import PaintOperation
+from smart_music_recognition.glyph_evidence import GlyphOccurrence,GlyphKey
+from smart_music_recognition.vector_shapes import PaintedPath
+
+D='a'*64
+def glyph(i,cid,page=1):
+    return GlyphOccurrence(page,i,GlyphKey(D,5,cid),'Synthetic',None,(10,10),10,10)
+def result(ops,claimed=(),page=1):
+    return SimpleNamespace(document=D,page=page,inventory=tuple(ops),accounted=tuple(claimed))
+class ResidualTests(unittest.TestCase):
+    def test_count_sources_not_claimed_incidences(self):
+        a,b,c=(PaintOperation('op:'+str(i),'Tj','text',('glyph:'+str(i),)) for i in range(1,4))
+        gs=[glyph(1,5),glyph(2,5),glyph(3,6)]
+        ops=collect_page_residuals((('left',result((a,b,c),('op:1',))),('right',result((a,b),('op:2',)))),glyphs=gs,known_symbols={gs[0].key:'rest.whole'})
+        groups=rank_residual_groups(ops)
+        self.assertEqual(groups[0].family,'known-glyph')
+        self.assertEqual((groups[0].distinct_sources,groups[0].unresolved_incidences,groups[0].partially_accounted_sources),(2,2,2))
+        self.assertEqual(groups[1].family,'unmapped-glyph')
+        with self.assertRaises(ValueError):rank_residual_groups(ops+ops)
+    def test_atomic_mixed_glyph_and_path(self):
+        a=PaintOperation('a','Tj','text',('glyph:1','glyph:2'))
+        b=PaintOperation('b','f','path',('paint:1',))
+        p=PaintedPath(1,1,(('m',((0,0),)),('l',((3,0),)),('l',((0,3),))),'nonzero')
+        ops=collect_page_residuals((('r',result((a,b))),),glyphs=(glyph(1,5),),paths=(p,))
+        self.assertEqual(ops[0].family,'opaque-text')
+        self.assertEqual(ops[1].family,'filled-polygon')
+        with self.assertRaises(ValueError):collect_page_residuals((('r',result((a,))),),glyphs=(glyph(1,5,2),))

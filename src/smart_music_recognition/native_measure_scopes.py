@@ -162,3 +162,26 @@ def scope_coverage_status(scopes,results,crossings):
                   else 'complete-local-candidate' if result.audit.eligible
                   else 'unresolved-visual')
     return out
+
+
+def visual_rest_scope_claims(scope,rest_read,*,document):
+    """Claim the unique visual whole-rest source without assigning duration.
+
+    A whole-rest glyph can denote a measure of any meter. This claim never
+    introduces a timed event, fills an empty voice or asserts completeness.
+    """
+    if rest_read.page!=scope.page:
+        raise ValueError('rest and scope page differ')
+    claims=set()
+    for p in rest_read.placements:
+        m=p.mark
+        if m.page!=scope.page or m.occurrence.key.document!=document:
+            raise ValueError('exact source page required')
+        if (m.status!='preferred' or m.preferred!='rest.whole' or m.box is None
+                or p.event is not None or len(p.candidates)!=1
+                or p.reason!='unresolved-whole-or-multimeasure-rest'):
+            continue
+        i,measure,_=p.candidates[0]
+        if i in scope.staffs and measure==scope.measure and scope.region[0]<=m.box[0]<m.box[2]<=scope.region[2]:
+            claims.add(f'glyph:{m.operation_id}')
+    return tuple(sorted(claims))

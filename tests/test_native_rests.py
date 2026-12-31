@@ -52,3 +52,16 @@ class NativeRestTests(unittest.TestCase):
         m=replace(m,preferred=None,status="ambiguous",alternatives=(("rest.quarter",0.,1,1),("rest.eighth",0.,1,2)))
         r=read_native_rests([m],[self.sf],self.body,page=2)
         self.assertEqual(r.unresolved,(1,))
+
+    def test_visual_whole_rest_claim_is_not_a_timed_event(self):
+        from types import SimpleNamespace
+        from smart_music_recognition.native_measure_scopes import visual_rest_scope_claims
+        mark=gm(1,"rest.whole",(30,23,40,28))
+        read=read_native_rests([mark],[self.sf],self.body,page=2)
+        scope=SimpleNamespace(page=2,staffs=(0,),measure=0,region=(10,0,100,100))
+        doc=mark.occurrence.key.document
+        self.assertEqual(visual_rest_scope_claims(scope,read,document=doc),("glyph:1",))
+        self.assertFalse(read.events)
+        ambiguous=read_native_rests([mark],[self.sf,self.sf],{0:self.body[0],1:self.body[0]},page=2)
+        self.assertEqual(visual_rest_scope_claims(scope,ambiguous,document=doc),())
+        with self.assertRaises(ValueError):visual_rest_scope_claims(scope,read,document="another")

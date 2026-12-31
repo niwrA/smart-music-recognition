@@ -1,0 +1,111 @@
+"""Source-level recognition backlog, derived from independent paint inventory.
+
+Groups are scheduling evidence, never automatic semantic claims. An operation
+seen in multiple regions is counted once as a source and separately by its
+unresolved region incidences. Glyph identities never cross document/font
+resources; path topology buckets are deliberately coarse.
+"""
+from dataclasses import dataclass
+from collections import defaultdict
+from .glyph_evidence import GlyphKey
+
+
+@dataclass(frozen=True)
+class ResidualOperation:
+    document: str
+    page: int
+    operation_id: str
+    operator: str
+    members: tuple[str,...]
+    family: str
+    signature: tuple
+    known_symbols: tuple[str,...]
+    unresolved_regions: tuple[str,...]
+    accounted_regions: tuple[str,...]
+
+    @property
+    def partially_accounted(self):return bool(self.accounted_regions)
+
+
+@dataclass(frozen=True)
+class ResidualGroup:
+    family: str
+    signature: tuple
+    known_symbols: tuple[str,...]
+    distinct_sources: int
+    unresolved_incidences: int
+    partially_accounted_sources: int
+    pages: tuple[int,...]
+    sources: tuple[ResidualOperation,...]
+
+
+def collect_page_residuals(results,*,glyphs=(),paths=(),known_symbols=None,rule_members=None):
+    """Build a page-specific inventory of unexplained operations.
+
+    Inputs include all independently observed region operations, including
+    already-accounted ones. Unknown member IDs stay opaque. Text-showing
+    operations with several glyphs retain the entire ordered identity tuple.
+    No source is made known just because its pixels overlap another source.
+    """
+    results=tuple(results);glyphs=tuple(glyphs);paths=tuple(paths)
+    if not results:return ()
+    docs={r.document for _,r in results};pages={r.page for _,r in results}
+    if len(docs)!=1 or len(pages)!=1 or len({i for i,_ in results})!=len(results):
+        raise ValueError('unique regions from one exact PDF page required')
+    doc=next(iter(docs));page=next(iter(pages))
+    if (any(g.page!=page or g.key.document!=doc for g in glyphs) or
+        any(p.page!=page for p in paths) or
+        len({g.operation_id for g in glyphs})!=len(glyphs) or
+        len({p.operation_id for p in paths})!=len(paths)):
+        raise ValueError('distinct evidence from same page required')
+    gby={f'glyph:{g.operation_id}':g for g in glyphs}
+    pby={f'paint:{p.operation_id}':p for p in paths}
+    known={} if known_symbols is None else dict(known_symbols)
+    if any(not isinstance(k,GlyphKey) or k.document!=doc or not isinstance(v,str) or not v.strip() for k,v in known.items()):
+        raise ValueError('document-local symbol hypotheses required')
+    rule_by={member for member in (rule_members or {}).values()}
+    grouped={}
+    for sid,result in results:
+        ids=[op.id for op in result.inventory]
+        if len(set(ids))!=len(ids) or not set(result.accounted)<=set(ids):
+            raise ValueError('invalid independent inventory or claims')
+        for op in result.inventory:
+            if op.id not in grouped:grouped[op.id]=[op,[],[]]
+            acc=grouped[op.id]
+            if acc[0]!=op:raise ValueError('source operation changed across scopes')
+            acc[1 if op.id not in result.accounted else 2].append(sid)
+    out=[]
+    for op,missing,claimed in grouped.values():
+        if not missing:continue
+        labels=tuple(sorted({known[gby[m].key] for m in op.members if m in gby and gby[m].key in known}))
+        if op.kind=='text':
+            keys=tuple(('glyph',gby[m].key.font_object,gby[m].key.cid) if m in gby else ('opaque',) for m in op.members)
+            family=('opaque-text' if not keys or any(k[0]=='opaque' for k in keys) else
+                    'known-glyph' if all(gby[m].key in known for m in op.members) else 'unmapped-glyph')
+            signature=(doc,op.operator,keys)
+        elif op.kind=='path' and len(op.members)==1 and op.members[0] in pby:
+            p=pby[op.members[0]]
+            topology=tuple(k for k,_ in p.commands)
+            family='filled-curve' if 'c' in topology else 'filled-polygon'
+            signature=(doc,op.operator,p.fill_rule,topology)
+        elif op.kind=='path' and len(op.members)==1 and op.members[0] in rule_by:
+            family='straight-rule';signature=(doc,op.operator)
+        else:
+            family='opaque-painter';signature=(doc,op.kind,op.operator)
+        out.append(ResidualOperation(doc,page,op.id,op.operator,op.members,family,signature,labels,
+                                     tuple(sorted(missing)),tuple(sorted(claimed))))
+    return tuple(sorted(out,key=lambda o:o.operation_id))
+
+
+def rank_residual_groups(operations):
+    """Rank by unexplained incidences, preserving unique source counts."""
+    operations=tuple(operations)
+    if len({(o.document,o.page,o.operation_id) for o in operations})!=len(operations):
+        raise ValueError('duplicate source operation')
+    by=defaultdict(list)
+    for o in operations:by[o.family,o.signature,o.known_symbols].append(o)
+    out=[]
+    for (family,signature,labels),ops in by.items():
+        out.append(ResidualGroup(family,signature,labels,len(ops),sum(len(o.unresolved_regions) for o in ops),
+                                 sum(o.partially_accounted for o in ops),tuple(sorted({o.page for o in ops})),tuple(ops)))
+    return tuple(sorted(out,key=lambda g:(-g.unresolved_incidences,-g.distinct_sources,g.family,repr(g.signature))))
