@@ -20,9 +20,26 @@ to unresolved text stays unexplained.
 `lyric_scope_claims` provides source glyph claim candidates for exact
 regional replay. These are annotation claims only: they cannot establish
 a note, pitch, duration, lyric verse, word boundary, melisma, or voice.
-They do not yet create MusicXML lyric elements. Exact replay and independent
-musical checks are still required before accepting a measure; source ink
-coverage is not a transcription accuracy metric.
+The reader additionally proposes a syllabic classification only when both
+neighboring group relations are observed: begin, middle, end or single.
+At uncertain boundaries it leaves that field absent, including at the
+start and end of the observed line. This is a geometric hypothesis, not a
+linguistic analysis.
+
+For already screened hybrid measures, `attach_native_lyric_tokens` binds
+literal tokens only to an exact set of pitched source head IDs, with a
+separate list of unresolved tokens. A chord receives a lyric on its
+primary note only; rests, rhythmic slashes and ambiguous attachments
+cannot receive lyrics. The measure guard checks exclusive source glyph
+ownership and the XML verifier replays literal text, optional syllabic
+classification, note association and existing timing independently.
+MusicXML and MXL use this same validated payload. No verse, melisma,
+inferred text or missing measure is synthesized.
+
+Exact replay and independent musical checks are still required before
+accepting a measure; source ink coverage is not a transcription accuracy
+metric. Lyrics can be incomplete even in a valid exported measure;
+missing lyric annotations are not an assertion that the source has none.
 
 The current implementation handles a single reviewed, below-staff line
 with one embedded font and upright native PDF glyphs. It does not support

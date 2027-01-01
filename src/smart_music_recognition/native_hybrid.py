@@ -13,6 +13,7 @@ from .native_score import StaffOwnership, validate_part_measure
 from .native_slash_rhythm import SlashRhythmScreen
 from .native_export_guard import verify_native_mxl
 from .pitch_context import staff_pitch
+from .native_lyrics import LyricToken
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,7 @@ class HybridMeasure:
     events: tuple[HybridEvent,...]  # physical order within each staff voice
     tuplets: tuple[TupletGroup,...] = ()
     reference: str = ''
+    lyrics: tuple[LyricToken,...] = ()
 
 
 @dataclass(frozen=True)
@@ -133,6 +135,51 @@ def _written(d):
     return choices[0]
 
 
+def _lyric_anchor(m, token):
+    """Match the exact set of independently recognized pitched heads."""
+    if (not isinstance(token,LyricToken) or token.document!=m.document
+            or token.page!=m.scope.page or token.scope_id!=m.scope.id
+            or not token.head_ids or len(set(token.head_ids))!=len(token.head_ids)
+            or not token.glyph_ids or len(set(token.glyph_ids))!=len(token.glyph_ids)
+            or any(type(i) is not int or i<1 for i in token.head_ids+token.glyph_ids)
+            or not isinstance(token.text,str) or not any(c.isalpha() for c in token.text)
+            or any(not(c.isalpha() or c in "'’.,!?") for c in token.text)
+            or token.syllabic not in (None,'single','begin','middle','end')):
+        raise ValueError('invalid scoped literal lyric evidence')
+    choices=[e for e in m.events if e.pitches and not e.slash
+             and set(e.glyphs[:len(e.pitches)])==set(token.head_ids)]
+    return choices[0].glyphs[0] if len(choices)==1 else None
+
+
+def attach_native_lyric_tokens(m, tokens):
+    """Return enriched measure and unresolved tokens; never change its music.
+
+    All tokens must refer to this exact cell. A rejected or competing anchor
+    remains explicit; there is no nearest-note reassignment during export.
+    """
+    if m.lyrics:raise ValueError('measure already has lyric evidence')
+    tokens=tuple(tokens);anchors=[_lyric_anchor(m,t) for t in tokens]
+    occupied={i for e in m.events for i in e.glyphs}|{g.numeral for g in m.tuplets}
+    from collections import Counter
+    counts=Counter(i for t in tokens for i in t.glyph_ids)
+    accepted=[];unresolved=[]
+    for t,a in zip(tokens,anchors):
+        if (a is None or anchors.count(a)!=1 or occupied.intersection(t.glyph_ids)
+                or any(counts[i]!=1 for i in t.glyph_ids)):
+            unresolved.append(t)
+        else:accepted.append(t)
+    return replace(m,lyrics=tuple(accepted)),tuple(unresolved)
+
+
+def _lyrics_by_anchor(m):
+    result={}
+    for t in m.lyrics:
+        a=_lyric_anchor(m,t)
+        if a is None or a in result:raise ValueError('missing or competing lyric note anchor')
+        result[a]=t
+    return result
+
+
 def timing_rows(m,capacity):
     """Validate complete staff-voice timelines, with actual rather than written tuplet time."""
     cap=F(capacity);groups={};source=set();rows=[]
@@ -174,6 +221,9 @@ def timing_rows(m,capacity):
             raise ValueError('written values do not fill the reviewed subdivision')
         source.add(t.numeral)
         for i,k in enumerate(t.glyphs):groups[k]=(t,i)
+    for token in _lyrics_by_anchor(m).values():
+        if source.intersection(token.glyph_ids):raise ValueError('reused lyric source glyph')
+        source.update(token.glyph_ids)
     for staff in m.scope.staffs:
         es=[e for e in m.events if e.staff==staff]
         voices=sorted({e.voice for e in es})
@@ -198,7 +248,7 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
             or tuple(p.id for p in parts)!=tuple(expected_part_ids) or len({p.id for p in parts})!=len(parts)):
         raise ValueError('explicit complete part/measure matrix required')
     root=ET.Element('score-partwise',version='4.0');misc=_sub(_sub(root,'identification'),'miscellaneous')
-    ET.SubElement(misc,'miscellaneous-field',{'name':'recognition-scope'}).text='reviewed bounded notation subset; annotations and slash playback not established'
+    ET.SubElement(misc,'miscellaneous-field',{'name':'recognition-scope'}).text='reviewed bounded notation subset; literal source lyric candidates where supplied; other annotations and slash playback not established'
     pl=_sub(root,'part-list')
     for p in parts:_sub(_sub(pl,'score-part',id=p.id),'part-name',p.name)
     for p in parts:
@@ -224,7 +274,7 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
                 _sub(_sub(a,'key'),'fifths',p.fifths);t=_sub(a,'time');_sub(t,'beats',p.meter[0]);_sub(t,'beat-type',p.meter[1]);_sub(a,'staves',len(p.clefs))
                 for i,c in enumerate(p.clefs,1):
                     cl=_sub(a,'clef',number=str(i));sign,line=CLEFS[c];_sub(cl,'sign',sign);_sub(cl,'line',line)
-            previous=None
+            previous=None;lyrics=_lyrics_by_anchor(m)
             for staff,onset,d,e,g in rows:
                 i=s.staffs.index(staff)+1
                 lane=(staff,e.voice)
@@ -253,6 +303,10 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
                     _sub(n,'staff',i)
                     if g and not k and index in (0,len(t.glyphs)-1):
                         _sub(_sub(n,'notations'),'tuplet',type='start' if index==0 else 'stop',number=str(e.voice),**({'bracket':'yes' if t.bracket else 'no'} if index==0 else {}))
+                    if not k and (lyric:=lyrics.get(e.glyphs[0])) is not None:
+                        q=_sub(n,'lyric')
+                        if lyric.syllabic is not None:_sub(q,'syllabic',lyric.syllabic)
+                        _sub(q,'text',lyric.text)
         if any(a>=b for a,b in zip(locs,locs[1:])) or (columns is not None and columns!=locs):raise ValueError('unaligned or repeated physical bars')
         columns=locs
     xml=ET.tostring(root,encoding='utf-8',xml_declaration=True)
@@ -294,7 +348,7 @@ def verify_hybrid_xml(xml,parts):
                     continue
                 if child.tag!='note' or staff>len(p.clefs) or child.findtext('staff')!=str(staff) or child.findtext('voice')!=str(voice):raise ValueError('serialized staff scope differs')
                 n=child
-                if any(c.tag not in ('chord','pitch','rest','unpitched','duration','voice','type','dot','accidental','time-modification','stem','notehead','staff','notations') for c in n):raise ValueError('unsupported serialized note child')
+                if any(c.tag not in ('chord','pitch','rest','unpitched','duration','voice','type','dot','accidental','time-modification','stem','notehead','staff','notations','lyric') for c in n):raise ValueError('unsupported serialized note child')
                 if any(c.tag!='tuplet' for q in n.findall('notations') for c in q) or len(n.findall('notations/tuplet'))>1:raise ValueError('unsupported serialized notation')
                 d=F(int(n.findtext('duration')),div);chord=n.find('chord') is not None
                 if d<=0:raise ValueError('nonpositive serialized duration')
@@ -318,14 +372,21 @@ def verify_hybrid_xml(xml,parts):
                             or slash.findtext('display-step')!=display.letter or slash.findtext('display-octave')!=str(display.octave)):
                         raise ValueError('serialized slash semantics differs')
                 elif head is not None or stem is not None or n.get('dynamics') is not None:raise ValueError('unintended slash semantics')
+                lyric=None;ls=n.findall('lyric')
+                if ls:
+                    if (len(ls)!=1 or chord or ps is None or ls[0].attrib
+                            or [c.tag for c in ls[0]] not in (['text'],['syllabic','text'])
+                            or any(c.attrib or len(c) for c in ls[0])):
+                        raise ValueError('unsupported serialized lyric')
+                    lyric=(ls[0].findtext('text'),ls[0].findtext('syllabic'))
                 if chord:
                     if anchor is None or ps is None or mark is not None or anchor[2:8]!=(d,written,False,None,False,r):raise ValueError('invalid chord membership')
-                    rows.append((staff,anchor[1],d,written,False,None,False,r,None,ps,voice))
+                    rows.append((staff,anchor[1],d,written,False,None,False,r,None,ps,voice,None))
                 else:
-                    anchor=(staff,cursor,d,written,slash is not None,stem,whole,r,mark,ps,voice);rows.append(anchor);cursor+=d
+                    anchor=(staff,cursor,d,written,slash is not None,stem,whole,r,mark,ps,voice,lyric);rows.append(anchor);cursor+=d
                 if cursor>cap:raise ValueError('voice exceeds capacity')
             if lane_index!=len(lanes)-1 or cursor!=cap:raise ValueError('incomplete serialized timeline')
-            expected=[]
+            expected=[];lyrics=_lyrics_by_anchor(m)
             for i,t,d,e,g in timing_rows(m,cap)[0]:
                 staff=m.scope.staffs.index(i)+1;r=None if g is None else (g[0].actual,g[0].normal,TYPES[g[0].unit] if g[0].unit is not None else None)
                 for k,ps in enumerate(e.pitches or (None,)):
@@ -335,7 +396,9 @@ def verify_hybrid_xml(xml,parts):
                         if index==0:mark=('start','yes' if group.bracket else 'no',str(e.voice))
                         elif index==len(group.glyphs)-1:mark=('stop',None,str(e.voice))
                     pitch=None if ps is None else (ps.letter,ps.alter,ps.octave,{'double_sharp':'double-sharp','double_flat':'flat-flat'}.get(e.accidentals[k],e.accidentals[k]))
-                    expected.append((staff,t,d,e.written,e.slash,e.stem,e.whole_rest,r,mark,pitch,staff+(e.voice-1)*len(p.clefs)))
+                    lyric=lyrics.get(e.glyphs[0]) if not k else None
+                    expected.append((staff,t,d,e.written,e.slash,e.stem,e.whole_rest,r,mark,pitch,staff+(e.voice-1)*len(p.clefs),
+                                     (lyric.text,lyric.syllabic) if lyric is not None else None))
             if rows!=expected:raise ValueError('serialized hybrid notation differs from reviewed source events')
 
 

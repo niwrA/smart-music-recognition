@@ -3,7 +3,7 @@
 A reviewed lane trains on an earlier page of the exact document. A token
 never supplies a missing note, character, syllable or rhythmic duration.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import median
 
 
@@ -28,6 +28,7 @@ class LyricToken:
     glyph_ids: tuple[int, ...]
     text: str
     box: tuple[float, float, float, float]
+    syllabic: str | None = None
 
 
 @dataclass(frozen=True)
@@ -136,7 +137,7 @@ def read_native_lyrics(profile, glyphs, scopes, staves, anchors, *, page, docume
                  if sum(v.head_ids == t.head_ids for v in found.values()) == 1}
         if len(found) < 2:
             continue
-        tokens.extend(found.values())
+        linked = set()
         for j in range(1, len(groups)-1):
             if (len(groups[j]) != 1 or groups[j][0].unicode_hint != '-'
                     or j-1 not in found or j+1 not in found):
@@ -152,6 +153,17 @@ def read_native_lyrics(profile, glyphs, scopes, staves, anchors, *, page, docume
             if len(owners) == 1:
                 separators.append(LyricSeparator(page,document,owners[0].id,
                                   g.operation_id,a.head_ids,b.head_ids))
+                linked.add(j)
+        # Only classify syllabification when both neighboring group relations
+        # are observed. Missing or unresolved text at either end is unknown.
+        for j, t in found.items():
+            before = 'boundary' if j-1 in found else 'hyphen' if j-1 in linked else None
+            after = 'boundary' if j+1 in found else 'hyphen' if j+1 in linked else None
+            syllabic = {('boundary','boundary'):'single',
+                        ('boundary','hyphen'):'begin',
+                        ('hyphen','hyphen'):'middle',
+                        ('hyphen','boundary'):'end'}.get((before,after))
+            tokens.append(replace(t,syllabic=syllabic))
     # No glyph can belong to separate staff lanes or different tokens.
     from collections import Counter
     counts = Counter(g for t in tokens for g in t.glyph_ids)

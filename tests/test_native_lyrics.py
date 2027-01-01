@@ -69,3 +69,14 @@ class NativeLyricTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_native_lyrics(self.profile,self.gs,self.scopes,(self.staff,),
                                self.anchors,page=2,document='c'*64)
+
+    def test_syllabic_requires_both_observed_neighbors(self):
+        gs=(glyph(1,'a',5),glyph(2,'b',25),glyph(3,'-',35),
+            glyph(4,'c',45),glyph(5,'-',55),glyph(6,'d',65),glyph(7,'e',85))
+        anchors=(anchor(20,7.5),anchor(21,27.5),anchor(22,47.5),
+                 anchor(23,67.5,1),anchor(24,87.5,1))
+        ts,ss=self.read(gs=gs,anchors=anchors)
+        self.assertEqual([t.syllabic for t in ts],[None,'begin','middle','end',None])
+        self.assertEqual([s.glyph_id for s in ss],[3,5])
+        ts,_=self.read(gs=gs,anchors=anchors[:-1])
+        self.assertEqual([t.syllabic for t in ts],[None,'begin','middle',None])
