@@ -14,6 +14,7 @@ from .native_slash_rhythm import SlashRhythmScreen
 from .native_export_guard import verify_native_mxl
 from .pitch_context import staff_pitch
 from .native_lyrics import LyricToken
+from .native_octave_export import HybridOctaveSpan, plan_octave_export, OctaveDirection
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,7 @@ class HybridPart:
     fifths: int
     meter: tuple[int,int]
     measures: tuple[HybridMeasure,...]
+    octave_spans: tuple[HybridOctaveSpan,...] = ()
 
 
 def from_slash_candidate(number, scope, rhythm, *, pitches, reference):
@@ -241,14 +243,20 @@ def timing_rows(m,capacity):
     return tuple(rows),source
 
 
+def _octave_direction(bar,direction):
+    q=_sub(bar,'direction',placement=direction.placement)
+    _sub(_sub(q,'direction-type'),'octave-shift',type=direction.shift_type,size=str(direction.size),number=str(direction.staff))
+    _sub(q,'staff',direction.staff)
+
+
 def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expected_part_ids,reference):
     """Combine reviewed complete physical part bars; refuse missing or aliased cells."""
-    parts=tuple(parts);nums=tuple(map(str,measure_numbers));columns=None;source=set();docs=set();physical_staves={}
+    parts=tuple(parts);nums=tuple(map(str,measure_numbers));columns=None;source=set();docs=set();physical_staves={};octave_strokes=set()
     if (not parts or not nums or len(set(nums))!=len(nums) or not reference.strip()
             or tuple(p.id for p in parts)!=tuple(expected_part_ids) or len({p.id for p in parts})!=len(parts)):
         raise ValueError('explicit complete part/measure matrix required')
     root=ET.Element('score-partwise',version='4.0');misc=_sub(_sub(root,'identification'),'miscellaneous')
-    ET.SubElement(misc,'miscellaneous-field',{'name':'recognition-scope'}).text='reviewed bounded notation subset; literal source lyric candidates where supplied; other annotations and slash playback not established'
+    ET.SubElement(misc,'miscellaneous-field',{'name':'recognition-scope'}).text='reviewed bounded notation subset; literal source lyric candidates and reviewed octave lines where supplied; other annotations and slash playback not established'
     pl=_sub(root,'part-list')
     for p in parts:_sub(_sub(pl,'score-part',id=p.id),'part-name',p.name)
     for p in parts:
@@ -257,6 +265,9 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
                 or any(type(i) is not int or i<=0 for i in p.meter) or tuple(m.number for m in p.measures)!=nums):
             raise ValueError('missing or unsupported part context')
         cap=F(4*p.meter[0],p.meter[1]);part=_sub(root,'part',id=p.id);locs=[]
+        octave=plan_octave_export(p)
+        if source&octave.glyph_sources or octave_strokes&octave.stroke_sources:raise ValueError('reused octave annotation source across parts')
+        source.update(octave.glyph_sources);octave_strokes.update(octave.stroke_sources)
         for j,m in enumerate(p.measures):
             s=m.scope;loc=(s.page,s.system,s.measure);locs.append(loc);docs.add(m.document)
             if (len(docs)!=1 or s.part_id!=p.id or len(s.staffs)!=len(p.clefs) or len(set(s.staffs))!=len(s.staffs)
@@ -281,6 +292,9 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
                 if previous is not None and lane!=previous:_sub(_sub(bar,'backup'),'duration',int(cap*div))
                 previous=lane
                 voice=i+(e.voice-1)*len(s.staffs)
+                event_key=(m.number,e.glyphs[0])
+                if event_key in octave.before:_octave_direction(bar,octave.before[event_key])
+                shift=octave.shifts.get(event_key,0)
                 for k,pitch in enumerate(e.pitches or (None,)):
                     n=_sub(bar,'note',**({'dynamics':'0'} if e.slash else {}))
                     if k:_sub(n,'chord')
@@ -289,7 +303,7 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
                     elif pitch is not None:
                         q=_sub(n,'pitch');_sub(q,'step',pitch.letter)
                         if pitch.alter:_sub(q,'alter',pitch.alter)
-                        _sub(q,'octave',pitch.octave)
+                        _sub(q,'octave',pitch.octave+shift)
                     else:_sub(n,'rest',**({'measure':'yes'} if e.whole_rest else {}))
                     _sub(n,'duration',int(d*div));_sub(n,'voice',voice)
                     if not e.whole_rest:
@@ -307,6 +321,7 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
                         q=_sub(n,'lyric')
                         if lyric.syllabic is not None:_sub(q,'syllabic',lyric.syllabic)
                         _sub(q,'text',lyric.text)
+                if event_key in octave.after:_octave_direction(bar,octave.after[event_key])
         if any(a>=b for a,b in zip(locs,locs[1:])) or (columns is not None and columns!=locs):raise ValueError('unaligned or repeated physical bars')
         columns=locs
     xml=ET.tostring(root,encoding='utf-8',xml_declaration=True)
@@ -322,7 +337,7 @@ def verify_hybrid_xml(xml,parts):
         raise ValueError('serialized part matrix differs')
     types={k:F(4,2**i) for i,k in enumerate(('whole','half','quarter','eighth','16th','32nd'))}
     for p,part in zip(parts,actual):
-        cap=F(4*p.meter[0],p.meter[1]);bars=part.findall('measure')
+        cap=F(4*p.meter[0],p.meter[1]);bars=part.findall('measure');octave=plan_octave_export(p)
         if [b.get('number') for b in bars]!=[m.number for m in p.measures]:raise ValueError('serialized bar matrix differs')
         for j,(bar,m) in enumerate(zip(bars,p.measures)):
             a=bar.find('attributes');div=int(a.findtext('divisions','0'))
@@ -333,7 +348,7 @@ def verify_hybrid_xml(xml,parts):
                         or [(q.get('number'),q.findtext('sign'),q.findtext('line')) for q in a.findall('clef')]
                         !=[(str(i),CLEFS[c][0],str(CLEFS[c][1])) for i,c in enumerate(p.clefs,1)]):raise ValueError('serialized musical context differs')
             elif any(q.tag!='divisions' for q in a):raise ValueError('unexpected context change')
-            rows=[];cursor=F(0);anchor=None
+            rows=[];directions=[];cursor=F(0);anchor=None
             lanes=[(i,v) for i,physical in enumerate(m.scope.staffs,1)
                    for v in sorted({e.voice for e in m.events if e.staff==physical})]
             if not lanes:raise ValueError('missing serialized voices')
@@ -345,6 +360,17 @@ def verify_hybrid_xml(xml,parts):
                     cursor=F(0);lane_index+=1;anchor=None
                     if lane_index>=len(lanes):raise ValueError('unexpected serialized voice')
                     staff,local_voice=lanes[lane_index];voice=staff+(local_voice-1)*len(p.clefs)
+                    continue
+                if child.tag=='direction':
+                    dt=child.find('direction-type');mark=None if dt is None else dt.find('octave-shift')
+                    if ([c.tag for c in child]!=['direction-type','staff'] or dt is None or len(dt)!=1
+                            or dt.attrib or mark is None or len(mark) or mark.text not in (None,'')
+                            or set(mark.attrib)!={'type','size','number'} or set(child.attrib)!={'placement'}
+                            or child.findtext('staff')!=str(staff) or mark.get('number')!=str(staff)
+                            or child.get('placement') not in ('above','below')):
+                        raise ValueError('invalid serialized octave direction')
+                    directions.append((cursor,OctaveDirection(staff,mark.get('type'),int(mark.get('size')),child.get('placement'))))
+                    anchor=None
                     continue
                 if child.tag!='note' or staff>len(p.clefs) or child.findtext('staff')!=str(staff) or child.findtext('voice')!=str(voice):raise ValueError('serialized staff scope differs')
                 n=child
@@ -386,19 +412,23 @@ def verify_hybrid_xml(xml,parts):
                     anchor=(staff,cursor,d,written,slash is not None,stem,whole,r,mark,ps,voice,lyric);rows.append(anchor);cursor+=d
                 if cursor>cap:raise ValueError('voice exceeds capacity')
             if lane_index!=len(lanes)-1 or cursor!=cap:raise ValueError('incomplete serialized timeline')
-            expected=[];lyrics=_lyrics_by_anchor(m)
+            expected=[];expected_directions=[];lyrics=_lyrics_by_anchor(m)
             for i,t,d,e,g in timing_rows(m,cap)[0]:
                 staff=m.scope.staffs.index(i)+1;r=None if g is None else (g[0].actual,g[0].normal,TYPES[g[0].unit] if g[0].unit is not None else None)
+                event_key=(m.number,e.glyphs[0]);shift=octave.shifts.get(event_key,0)
+                if event_key in octave.before:expected_directions.append((t,octave.before[event_key]))
                 for k,ps in enumerate(e.pitches or (None,)):
                     mark=None
                     if g and not k:
                         group,index=g
                         if index==0:mark=('start','yes' if group.bracket else 'no',str(e.voice))
                         elif index==len(group.glyphs)-1:mark=('stop',None,str(e.voice))
-                    pitch=None if ps is None else (ps.letter,ps.alter,ps.octave,{'double_sharp':'double-sharp','double_flat':'flat-flat'}.get(e.accidentals[k],e.accidentals[k]))
+                    pitch=None if ps is None else (ps.letter,ps.alter,ps.octave+shift,{'double_sharp':'double-sharp','double_flat':'flat-flat'}.get(e.accidentals[k],e.accidentals[k]))
                     lyric=lyrics.get(e.glyphs[0]) if not k else None
                     expected.append((staff,t,d,e.written,e.slash,e.stem,e.whole_rest,r,mark,pitch,staff+(e.voice-1)*len(p.clefs),
                                      (lyric.text,lyric.syllabic) if lyric is not None else None))
+                if event_key in octave.after:expected_directions.append((t+d,octave.after[event_key]))
+            if directions!=expected_directions:raise ValueError('serialized octave directions differ from reviewed source boundaries')
             if rows!=expected:raise ValueError('serialized hybrid notation differs from reviewed source events')
 
 

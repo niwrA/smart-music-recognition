@@ -19,6 +19,7 @@ class OwnedOverlap:
 class OwnedOverlapRead:
     explained: tuple[OwnedOverlap, ...]
     unresolved: tuple[SourceCrossing, ...]
+    annotations: tuple = ()  # separately confirmed complete nonrhythmic source spans
 
 
 def _page(scopes, results):
@@ -131,4 +132,12 @@ def foreign_overlap_members(scope, replay, read):
                 or any(o.id!=p.operation.id and set(o.members)&set(p.operation.members) for o in replay.inventory)):
             raise ValueError('overlap proof does not match exact regional replay')
         if scope.id!=p.owner:members.update((*p.operation.members,*p.aliases))
+    for p in read.annotations:
+        if scope.id not in {i for i,_,_ in p.regions}:continue
+        if (p.segment.document!=replay.document or p.segment.page!=replay.page
+                or (scope.id,replay.region,replay.scale) not in p.regions
+                or p.operation not in replay.inventory or p.operation.id not in replay.accounted
+                or any(o.id!=p.operation.id and set(o.members)&set(p.operation.members) for o in replay.inventory)):
+            raise ValueError('annotation proof does not match exact regional replay')
+        members.update((*p.operation.members,*p.aliases))
     return frozenset(members)
