@@ -48,6 +48,13 @@ class PolyphonicScreen:
 
 
 def search_native_staff_voices(events,capacity,*,spacing,max_voices=2,max_nodes=50000,max_paths=128):
+    """Ordinary full-voice search; tuplet scaling is a separate caller."""
+    return _search_native_staff_voices(events,capacity,spacing=spacing,max_voices=max_voices,
+                                       max_nodes=max_nodes,max_paths=max_paths)
+
+
+def _search_native_staff_voices(events,capacity,*,spacing,max_voices=2,max_nodes=50000,max_paths=128,
+                                elapsed_options=None,source_chains=()):
     """Enumerate exact ordinary full-voice paths, modulo voice-name symmetry.
 
     A voice is named by its first occurrence, not by stem direction. The
@@ -65,6 +72,10 @@ def search_native_staff_voices(events,capacity,*,spacing,max_voices=2,max_nodes=
     source_ids=[h.id for e in es for h in e.heads]+[e.rest_id for e in es if e.rest_id is not None]
     if len(set(source_ids))!=len(source_ids):raise ValueError('exclusive physical events required')
     options=[e.rhythm.durations for e in es]
+    if elapsed_options is not None:
+        if not set(elapsed_options)<=set(map(source_id,es)):raise ValueError('unknown elapsed override source')
+        options=[tuple(elapsed_options.get(source_id(e),q)) for e,q in zip(es,options)]
+        if any(d<=0 for q in options for d in q):raise ValueError('positive elapsed override required')
     if any(not q for q in options):return StaffVoiceSearch('unresolved-event-evidence',(),0)
     if any(e.rhythm.basis=='whole-measure-rest' for e in es) and len(es)!=1:
         return StaffVoiceSearch('unresolved-whole-rest-scope',(),0)
@@ -80,7 +91,14 @@ def search_native_staff_voices(events,capacity,*,spacing,max_voices=2,max_nodes=
     for k,ix in beam_indices.items():
         if len(ix)<2 or tuple(es[i].stem for i in ix)!=beam_stems[k] or len(set(beam_stems[k]))!=len(ix):
             return StaffVoiceSearch('unresolved-beam-scope',(),0)
-        prev.update({b:a for a,b in zip(ix,ix[1:])})
+        for a,b in zip(ix,ix[1:]):prev.setdefault(b,set()).add(a)
+    indices={source_id(e):i for i,e in enumerate(es)}
+    for chain in source_chains:
+        if len(chain)<2 or len(set(chain))!=len(chain) or not set(chain)<=set(indices):
+            raise ValueError('distinct source-owned chain required')
+        ix=[indices[k] for k in chain]
+        if any(a>=b for a,b in zip(ix,ix[1:])):return StaffVoiceSearch('unresolved-chain-order',(),0)
+        for a,b in zip(ix,ix[1:]):prev.setdefault(b,set()).add(a)
     lo=[Fraction(0)]*(len(es)+1);hi=lo.copy()
     for i in range(len(es)-1,-1,-1):
         lo[i]=lo[i+1]+min(options[i]);hi[i]=hi[i+1]+max(options[i])
@@ -114,8 +132,7 @@ def search_native_staff_voices(events,capacity,*,spacing,max_voices=2,max_nodes=
                 if path and t>path[-1].onset and e.heads and path[-1].event.heads and abs(e.x-path[-1].event.x)<=.12*spacing:
                     continue
                 if i in prev:
-                    p=path[prev[i]]
-                    if p.voice!=v or p.onset+p.duration!=t:continue
+                    if any(path[k].voice!=v or path[k].onset+path[k].duration!=t for k in prev[i]):continue
                 for d in options[i]:
                     if t+d>cap:continue
                     nxt=list(cursors);nxt[v]+=d

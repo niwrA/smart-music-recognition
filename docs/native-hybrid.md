@@ -26,7 +26,7 @@ values must equal the actual count times that unit. The separate
 examples (including reviewed digit value) with complete primary-beam groups
 using source-local staff, scope, center and gap geometry. It also proposes
 pairs of filled L-shaped bracket halves with matching slope, hook direction,
-thickness, numeral gap, and ordered event/stem endpoints. Independently placed ordinary rests can participate; full recognized glyph boundaries supplement stem and left-head anchors. Competing numeral, bracket or event ownership abstains. A bracket candidate
+thickness, numeral gap, and ordered event/stem endpoints. Independently placed ordinary rests can participate; full recognized glyph boundaries supplement stem and left-head anchors. Competing numeral, bracket or event ownership abstains. Mixed stem directions can belong to one bracket only when both endpoint distances are tight and all recognized member glyphs lie on its inward side. A bracket candidate
 can retain unequal written values and a different event count; it does not
 establish metrical timing or a uniquely reviewed ratio. The ordinary rhythm
 screen refuses recognized or competing tuplet labels. No automatic raster
@@ -45,6 +45,15 @@ a complete timeline with compatible onset geometry. The separate accidental
 inventory check and `from_tuplet_candidate` adapter require independent
 pitch and source review before conditional hybrid export. This screen is
 limited to nonnested, paired-bracket groups and one voice per staff.
+
+The separate `screen_native_polyphonic_tuplets` shares the complete replay
+guard, then searches up to two independently complete voices per staff. The
+positive bracket member subset must already be known; it remains a contiguous
+chain in one exact voice cursor even if another voice interleaves horizontally.
+Written and elapsed values remain separate, and complete candidates are
+checked for cross-staff onset compatibility. This is a rhythm candidate only:
+automatic ambiguous overlapping bracket membership and multi-voice tuplet
+pitch/export are not established by this search.
 
 ## Complete declared matrix, bounded notation subset
 

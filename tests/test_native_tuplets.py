@@ -79,3 +79,18 @@ class BracketTests(unittest.TestCase):
         self.assertEqual(len(out),1);self.assertEqual(out[0].event_glyphs,(40,2,3))
         self.assertEqual(exclusive_bracket_placements((out,)),out)
         self.assertEqual(exclusive_bracket_placements((out,(replace(out[0],numeral=21),))),())
+
+    def test_mixed_direction_requires_full_inward_glyphs(self):
+        from smart_music_recognition.vector_shapes import PaintedPath
+        from smart_music_recognition.native_tuplets import propose_native_tuplet_brackets
+        def path(i,pts):
+            return PaintedPath(2,i,tuple(('m' if j==0 else 'l',(q,)) for j,q in enumerate(pts))+(('h',()),),'nonzero')
+        a=path(51,((17,0),(55,0),(55,1),(18,1),(18,7),(17,7)))
+        b=path(52,((92,0),(65,0),(65,1),(91,1),(91,7),(92,7)))
+        f=NativeTupletTests().fixture();mark=replace(f['marks'][0],box=(57,-3,63,4));scope=replace(f['scopes'][0],region=(0,-20,120,100))
+        ev=replace(f['event_read'],events=(*f['event_read'].events[:2],replace(f['event_read'].events[-1],direction='down')))
+        boxes=tuple(gm(i,'notehead.filled',(x-12,36,x,44)) for i,x in enumerate((30,60,90),1))
+        def run(ms):return propose_native_tuplet_brackets(mark,(a,b),ev,(scope,),f['staves'],actual=3,normal_options=(2,),document=DOC,page=2,member_matches=ms)
+        self.assertEqual(len(run(boxes)),1)
+        self.assertEqual(run(boxes[:-1]),())
+        self.assertEqual(run((*boxes[:-1],replace(boxes[-1],box=(78,-8,90,-1)))),())

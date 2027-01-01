@@ -75,4 +75,12 @@ class AnnotationTests(unittest.TestCase):
             self.assertFalse(embedded_dynamic_candidates([bad],**kw))
         with self.assertRaises(ValueError):embedded_dynamic_candidates([m,m],**kw)
 
+    def test_performance_label_requires_whole_known_text(self):
+        kw=dict(document=D,page=1,region=(0,10,60,30),text_font_objects=(1,))
+        gs=[glyph(i+1,c,10+4*i) for i,c in enumerate('SOLI')]
+        self.assertEqual(performance_label_candidates(gs,**kw)[0].label,'SOLI')
+        self.assertEqual(performance_label_candidates(gs+[glyph(5,'X',26)],**kw),())
+        self.assertEqual(performance_label_candidates(gs,**(kw|{'text_font_objects':()})),())
+        self.assertEqual(performance_label_candidates(gs,**(kw|{'region':(0,10,23,30)})),())
+
 if __name__=='__main__':unittest.main()

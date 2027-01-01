@@ -67,3 +67,12 @@ class SpanTests(unittest.TestCase):
         self.assertFalse(propose((self.a,replace(self.b,part_id='Q'))))
         local=replace(m,box=(12,8,16,12))
         self.assertEqual(propose(self.scopes,local)[0].scope_ids,(self.b.id,))
+
+    def test_performance_label_local_and_spanning(self):
+        from test_native_annotations import glyph
+        gs=[replace(glyph(i+1,c,2+4*i),origin=(2+4*i,12)) for i,c in enumerate('SOLI')]
+        kw=dict(document=D,page=1,text_font_objects=(1,))
+        out=propose_annotation_spans(self.scopes,(SimpleNamespace(spacing=3),),gs,(),**kw)
+        self.assertEqual(len(out),1);self.assertEqual(out[0].role,'performance:SOLI')
+        self.assertEqual(out[0].scope_ids,(self.a.id,self.b.id))
+        self.assertFalse(propose_annotation_spans((self.a,replace(self.b,part_id='Q')),(SimpleNamespace(spacing=3),),gs,(),**kw))

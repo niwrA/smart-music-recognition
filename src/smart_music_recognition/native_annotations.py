@@ -75,6 +75,14 @@ class DynamicLabelCandidate:
     label: str
     box: tuple[float,float,float,float]
 
+@dataclass(frozen=True)
+class PerformanceLabelCandidate:
+    page: int
+    document: str
+    glyph_ids: tuple[int,...]
+    label: str
+    box: tuple[float,float,float,float]
+
 # Deliberately bounded: ordinary letter roots, accidental, a common quality,
 # optional extension and slash bass. No inference of chord function or pitch.
 _MOD=r'(?:[#♯b♭](?:5|9|11|13)|(?:add|omit|no)(?:2|3|4|5|6|7|9|11|13))'
@@ -93,6 +101,17 @@ def dynamic_label_candidates(glyphs,*,document,page,region,text_font_objects):
     """Common ordinary-text dynamic indications in a fenced lane."""
     return _label_candidates(glyphs,document=document,page=page,region=region,
         text_font_objects=text_font_objects,slash_keys=(),pattern=_DYNAMIC,minimum=1,candidate_type=DynamicLabelCandidate)
+
+
+def performance_label_candidates(glyphs,*,document,page,region,text_font_objects):
+    """Explicit conventional player indications, not arbitrary prose or lyrics.
+
+    The caller must fence a positively identified annotation lane separately.
+    Retain the exact source spelling; no assignment or playback is inferred.
+    """
+    return _label_candidates(glyphs,document=document,page=page,region=region,
+        text_font_objects=text_font_objects,slash_keys=(),pattern=re.compile(r'(?:solo|soli|tutti|unis[.])\Z',re.I),
+        minimum=4,candidate_type=PerformanceLabelCandidate)
 
 
 def embedded_dynamic_candidates(matches,*,document,page,region,spacing):

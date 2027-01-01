@@ -118,6 +118,28 @@ def _decode(staff,events,placements,cap,reference,max_nodes,max_paths):
     return result('unique' if len(found)==1 else 'ambiguous' if found else 'no-complete-candidate',found)
 
 
+def _prepare_tuplet_scope(scope,replay,crossings,event_read,rest_read,matches,placements,*,capacity,reference,owned_overlaps):
+    """Independent source/paint accounting shared by bounded tuplet searches."""
+    if any(not isinstance(p,BracketPlacement) for p in placements):return 'unresolved-tuplet-placement',()
+    glyphs=[p.numeral for p in placements];paints=[i for p in placements for i in p.halves]
+    if (len(set(glyphs))!=len(glyphs) or len(set(paints))!=len(paints)
+            or any(not isinstance(p,BracketPlacement) or (p.scope_id,p.measure)!=(scope.id,scope.measure)
+                   or p.document!=replay.document or p.staff not in scope.staffs or len(p.halves)!=2 or type(p.actual) is not int
+                   or not 2<=p.actual<=9 or not p.normal_options or len(set(p.normal_options))!=len(p.normal_options)
+                   or any(type(n) is not int or not 1<=n<=8 or n==p.actual for n in p.normal_options)
+                   for p in placements)):
+        return 'unresolved-tuplet-placement',()
+    status,events=_prepare_scope(scope,replay,crossings,event_read,rest_read,matches,capacity=capacity,
+                           reference=reference,owned_overlaps=owned_overlaps,tuplet_numerals=glyphs)
+    if status!='prepared':return status,()
+    foreign=foreign_overlap_members(scope,replay,owned_overlaps)
+    members={m for op in replay.inventory for m in op.members if m not in foreign}
+    if not {f'paint:{i}' for i in paints}<=members or set(paints)&{
+            b for e in events for b in e.rhythm.primary_beams+e.rhythm.secondary_beams}:
+        return 'unresolved-bracket-source-membership',()
+    return 'prepared',events
+
+
 def screen_native_tuplet_measure(scope,replay,crossings,event_read,rest_read,matches,placements,*,
                                   capacity,spacing,reference,owned_overlaps=None,max_nodes=100000,max_paths=128):
     """Provisional one-voice-per-staff screen with paired-bracket placements.
@@ -133,23 +155,9 @@ def screen_native_tuplet_measure(scope,replay,crossings,event_read,rest_read,mat
             or max_nodes<2 or max_paths<2 or not placements):
         raise ValueError('positive scope, bounded search and bracket evidence required')
     def unresolved(status,rows=()):return TupletMeasureScreen(status,tuple(rows),reference,scope.id,replay.document)
-    if any(not isinstance(p,BracketPlacement) for p in placements):return unresolved('unresolved-tuplet-placement')
-    glyphs=[p.numeral for p in placements];paints=[i for p in placements for i in p.halves]
-    if (len(set(glyphs))!=len(glyphs) or len(set(paints))!=len(paints)
-            or any(not isinstance(p,BracketPlacement) or (p.scope_id,p.measure)!=(scope.id,scope.measure)
-                   or p.document!=replay.document or p.staff not in scope.staffs or len(p.halves)!=2 or type(p.actual) is not int
-                   or not 2<=p.actual<=9 or not p.normal_options or len(set(p.normal_options))!=len(p.normal_options)
-                   or any(type(n) is not int or not 1<=n<=8 or n==p.actual for n in p.normal_options)
-                   for p in placements)):
-        return unresolved('unresolved-tuplet-placement')
-    status,events=_prepare_scope(scope,replay,crossings,event_read,rest_read,matches,capacity=cap,
-                           reference=reference,owned_overlaps=owned_overlaps,tuplet_numerals=glyphs)
+    status,events=_prepare_tuplet_scope(scope,replay,crossings,event_read,rest_read,matches,placements,
+                                         capacity=cap,reference=reference,owned_overlaps=owned_overlaps)
     if status!='prepared':return unresolved(status)
-    foreign=foreign_overlap_members(scope,replay,owned_overlaps)
-    members={m for op in replay.inventory for m in op.members if m not in foreign}
-    if not {f'paint:{i}' for i in paints}<=members or set(paints)&{
-            b for e in events for b in e.rhythm.primary_beams+e.rhythm.secondary_beams}:
-        return unresolved('unresolved-bracket-source-membership')
     rows=tuple(_decode(i,[e for e in events if e.staff==i],[p for p in placements if p.staff==i],
                        cap,reference,max_nodes,max_paths) for i in scope.staffs)
     if any(r.status!='unique' for r in rows):return unresolved('unresolved-staff-tuplet-rhythm',rows)

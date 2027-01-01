@@ -211,6 +211,14 @@ def propose_native_tuplet_brackets(mark,paths,event_read,scopes,staves,*,actual,
                    if i in member_boxes for v in (member_boxes[i][0],member_boxes[i][2])]
         return min(abs(e.x-x),abs(stem_x.get(e.stem,e.x)-x),*(abs(v-x) for v in box_edges))
     def event_id(e):return e.head_ids[0] if e.heads else e.rest_id
+    def inward(e,a,slope,sp):
+        ids=e.head_ids if e.heads else (e.rest_id,)
+        if not ids or any(i not in member_boxes for i in ids):return False
+        for i in ids:
+            l,t,r,b=member_boxes[i];x=(l+r)/2;y=t if a.hook_direction==1 else b
+            line=a.outer_y+slope*(x-a.outer_x)
+            if (y-line)*a.hook_direction<.2*sp:return False
+        return True
     for s in scopes:
         if s.page!=page or not(s.region[0]<=x0<x1<=s.region[2] and s.region[1]<=y0<y1<=s.region[3]):continue
         for i in s.staffs:
@@ -232,7 +240,16 @@ def propose_native_tuplet_brackets(mark,paths,event_read,scopes,staves,*,actual,
                     if (len(es)<2 or len(es)>2*actual or any(event_id(e) is None or e.rhythm.conflicts or not e.rhythm.durations for e in es)
                             or any(h in event_read.unresolved_heads for e in es for h in e.head_ids)
                             or any(q.x>=r.x for q,r in zip(es,es[1:])) or endpoint(es[0],a.outer_x)>1.2*sp
-                            or endpoint(es[-1],b.outer_x)>1.2*sp or any(e.heads and e.direction!=('up' if a.hook_direction==1 else 'down') for e in es)):
+                            or endpoint(es[-1],b.outer_x)>1.2*sp):
+                        continue
+                    opposed=any(e.heads and e.direction!=('up' if a.hook_direction==1 else 'down') for e in es)
+                    # Stem direction is not itself a voice label. A mixed
+                    # direction group needs stronger full glyph evidence and
+                    # both printed endpoints, not just approximate head x.
+                    if opposed and (endpoint(es[0],a.outer_x)>.65*sp
+                                    or endpoint(es[-1],b.outer_x)>.65*sp
+                                    or not all(inward(e,a,slope,sp) for e in es)
+                                    or not any(e.heads and e.direction==('up' if a.hook_direction==1 else 'down') for e in es)):
                         continue
                     out.append(BracketPlacement(s.id,i,s.measure,mark.operation_id,(a.paint,b.paint),tuple(event_id(e) for e in es),actual,tuple(normal_options),tuple(e.rhythm.durations for e in es),document))
     return tuple(out)

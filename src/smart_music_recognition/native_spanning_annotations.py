@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from math import isfinite
 
 from .native_annotations import (filled_hairpin, stroked_hairpins,
-    chord_label_candidates, dynamic_label_candidates, embedded_dynamic_candidates)
+    chord_label_candidates, dynamic_label_candidates, embedded_dynamic_candidates, performance_label_candidates)
 from .native_measure_scopes import _matching_region
 
 
@@ -86,6 +86,9 @@ def propose_annotation_spans(scopes,staves,glyphs,paths,*,document,page,
                 for c in embedded_dynamic_candidates(dynamic_matches,document=document,page=page,
                                                      region=region,spacing=spacing):
                     add('dynamic:'+c.label,(f'glyph:{i}' for i in c.glyph_ids),c.box,allow_local=True)
+                for c in performance_label_candidates(glyphs,document=document,page=page,region=region,
+                                                      text_font_objects=text_font_objects):
+                    add('performance:'+c.label,(f'glyph:{i}' for i in c.glyph_ids),c.box,allow_local=True)
                 if len(local)<2:continue
                 for p in paths:
                     h=filled_hairpin(p,spacing=spacing,region=region)
