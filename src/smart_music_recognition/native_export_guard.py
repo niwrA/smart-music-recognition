@@ -138,12 +138,41 @@ def _read_measure(mm, capacity):
 
 
 def _expected_rows(m):
+    # Check that projecting by voice and grace anchor cannot discard any
+    # source event before the independent XML comparison takes place.
+    voices = {v.id: set(v.staff_numbers) for v in m.voices}
+    if len(voices) != len(m.voices) or not voices:
+        raise ValueError('unique declared voices required')
+    identities = set()
+    def identity(e):
+        return (f'{e.source.page}:r:{e.source.rest_id}' if e.source.rest_id is not None
+                else f'{e.source.page}:h:' + ','.join(str(h.id) for h in e.source.heads))
+    for e in m.events + m.graces:
+        s = e.source
+        if (e.voice not in voices or e.binding.part_staff not in voices[e.voice]
+                or e.binding.page != s.page):
+            raise ValueError('source event outside declared voice or page scope')
+        if (bool(s.heads) == (s.rest_id is not None)
+                or len(s.heads) != len(e.pitches)
+                or any(p is None or p.alter is None for p in e.pitches)):
+            raise ValueError('incomplete source pitch or rest membership')
+        for member in [h.id for h in s.heads] if s.heads else [s.rest_id]:
+            key = (s.page, member)
+            if key in identities:
+                raise ValueError('duplicate source event member')
+            identities.add(key)
+    anchors = {identity(e): e for e in m.events}
+    for g in m.graces:
+        a = anchors.get(g.link.anchor)
+        if (a is None or not a.source.heads or not g.source.heads
+                or (g.voice, g.binding.part_staff, g.onset) !=
+                   (a.voice, a.binding.part_staff, a.onset)):
+            raise ValueError('unresolved grace anchor or voice')
     rows = []
     for v in m.voices:
         for e in sorted((e for e in m.events if e.voice == v.id), key=lambda e: e.onset):
             # This identity is independently reconstructed from physical heads.
-            anchor = (f'{e.source.page}:r:{e.source.rest_id}' if e.source.rest_id is not None
-                      else f'{e.source.page}:h:' + ','.join(str(h.id) for h in e.source.heads))
+            anchor = identity(e)
             graces = sorted((g for g in m.graces if g.link.anchor == anchor), key=lambda g: g.source.x)
             for q in graces + [e]:
                 grace = q is not e

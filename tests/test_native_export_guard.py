@@ -153,3 +153,30 @@ class ExportGuardTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class IndependentProjectionTests(unittest.TestCase):
+    def test_extra_unmapped_source_voice_cannot_disappear(self):
+        p, xml = fixture(); m = p.measures[0]
+        m.events += (event(1,0,'unmapped',0,1,(20,),(('A',0,4),)),)
+        with self.assertRaisesRegex(ValueError,'outside declared voice'):
+            verify_native_musicxml(xml,(p,))
+
+    def test_orphan_grace_cannot_disappear(self):
+        p, xml = fixture(); m = p.measures[0]
+        m.graces += (event(1,0,'u',0,0,(20,),(('A',0,4),),
+                          grace=N(anchor='missing',slash=True,written_duration=F(1,2))),)
+        with self.assertRaisesRegex(ValueError,'unresolved grace anchor'):
+            verify_native_musicxml(xml,(p,))
+
+    def test_zip_cannot_drop_unresolved_source_head(self):
+        p, xml = fixture(); m = p.measures[0]
+        m.events[0].source.heads += (N(id=20,explicit_accidental=None),)
+        with self.assertRaisesRegex(ValueError,'incomplete source pitch'):
+            verify_native_musicxml(xml,(p,))
+
+    def test_duplicate_physical_member_cannot_be_serialized(self):
+        p, xml = fixture(); m = p.measures[0]
+        m.events[2].source.heads[0].id = 1
+        with self.assertRaisesRegex(ValueError,'duplicate source event member'):
+            verify_native_musicxml(xml,(p,))

@@ -38,6 +38,10 @@ class ResidualGroup:
     pages: tuple[int,...]
     sources: tuple[ResidualOperation,...]
 
+    @property
+    def wholly_unexplained_sources(self):
+        return self.distinct_sources - self.partially_accounted_sources
+
 
 def collect_page_residuals(results,*,glyphs=(),paths=(),known_symbols=None,rule_members=None):
     """Build a page-specific inventory of unexplained operations.
@@ -98,14 +102,26 @@ def collect_page_residuals(results,*,glyphs=(),paths=(),known_symbols=None,rule_
 
 
 def rank_residual_groups(operations):
-    """Rank by unexplained incidences, preserving unique source counts."""
+    """Prioritize distinct wholly unexplained operations over regional aliases.
+
+    Partially accounted sources remain review candidates, not proven owners.
+    Incidences break ties only; overlapping regions cannot inflate priority
+    above a group with more independently unexplained source operations.
+    """
     operations=tuple(operations)
     if len({(o.document,o.page,o.operation_id) for o in operations})!=len(operations):
         raise ValueError('duplicate source operation')
     by=defaultdict(list)
+    for o in operations:
+        missing=set(o.unresolved_regions); claimed=set(o.accounted_regions)
+        if (not missing or missing & claimed
+                or len(missing)!=len(o.unresolved_regions)
+                or len(claimed)!=len(o.accounted_regions)):
+            raise ValueError("inconsistent residual region accounting")
     for o in operations:by[o.family,o.signature,o.known_symbols].append(o)
     out=[]
     for (family,signature,labels),ops in by.items():
+        ops=sorted(ops,key=lambda o:(o.document,o.page,o.operation_id))
         out.append(ResidualGroup(family,signature,labels,len(ops),sum(len(o.unresolved_regions) for o in ops),
                                  sum(o.partially_accounted for o in ops),tuple(sorted({o.page for o in ops})),tuple(ops)))
-    return tuple(sorted(out,key=lambda g:(-g.unresolved_incidences,-g.distinct_sources,g.family,repr(g.signature))))
+    return tuple(sorted(out,key=lambda g:(-g.wholly_unexplained_sources,-g.distinct_sources,-g.unresolved_incidences,g.family,repr(g.signature),g.known_symbols)))
