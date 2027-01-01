@@ -147,19 +147,55 @@ def _group_aligned_wholes(events,stack_read,opposed_marks):
     """Provisional conventional chord grouping after independent coverage.
 
     Restrict to one independently placed, isolated, unmarked whole stack.
-    A same-column chord is a useful conventional reading, not proof of
-    voice identity. Adjacent displaced or separately accented stacks
-    remain unresolved rather than being merged for rhythmic convenience.
+    A same-column chord or isolated, shared-wide-ledger displaced pair
+    is a useful conventional reading, not proof of original voice identity.
+    Other displaced or separately accented stacks remain unresolved.
     """
     es=tuple(events)
     if stack_read is None:return es,()
     by={e.head_ids[0]:e for e in es if len(e.heads)==1}
     blocked=set(stack_read.unresolved_heads)
-    blocked.update(k for pair in stack_read.adjacent_stacks for group in pair for k in group)
     # Opposed accent pairs and other caller-supplied competing stack ids
     # are explicit positive reasons not to assume a conventional chord.
     blocked.update(k for group in opposed_marks for k in group)
     consumed=set();groups=[];merged=[]
+    # One isolated displaced pair with a positively shared extended ledger
+    # supports the conventional chord reading. The entire staff's events
+    # must be exactly these whole heads: no inferred rests, additional
+    # notes or separate timed voices. Independent opposed marks still veto.
+    stacks={s.head_ids:s for s in stack_read.stacks}
+    for link in stack_read.wide_ledger_links:
+        left,right=stacks.get(link.left),stacks.get(link.right)
+        if left is None or right is None or (link.left,link.right) not in stack_read.adjacent_stacks:continue
+        ids=tuple((*left.head_ids,*right.head_ids));key=set(ids)
+        if (len(key)!=len(ids) or key&(blocked|consumed) or not key<=set(by)
+                or not link.ledger_sources or len(set(link.ledger_sources))!=len(link.ledger_sources)
+                or any(not isinstance(q,str) or not q for q in link.ledger_sources)
+                or len(link.anchor_heads)!=2
+                or link.anchor_heads[0] not in left.head_ids or link.anchor_heads[1] not in right.head_ids
+                or (left.page,left.staff,left.measure)!=(right.page,right.staff,right.measure)
+                or sum(bool(key.intersection((*a,*b))) for a,b in stack_read.adjacent_stacks)!=1):continue
+        rows=[by[k] for k in ids]
+        if (any((e.page,e.staff,e.measure)!=(left.page,left.staff,left.measure) for e in rows)
+                or any(not st.box[0]<=by[k].x<=st.box[2] for st in (left,right) for k in st.head_ids)
+                or tuple(by[k].heads[0].step for k in left.head_ids)!=left.steps
+                or tuple(by[k].heads[0].step for k in right.head_ids)!=right.steps
+                or len(set(e.heads[0].step for e in rows))!=len(rows)
+                or abs(by[link.anchor_heads[0]].heads[0].step-by[link.anchor_heads[1]].heads[0].step)!=1
+                or any(e.stem or e.rhythm.basis!='whole-head' or e.rhythm.durations!=(Fraction(4),)
+                       or e.rhythm.dot_sources or e.rhythm.flag_sources or e.rhythm.primary_beams or e.rhythm.secondary_beams
+                       or e.rhythm.conflicts for e in rows)
+                or {k for e in es if (e.page,e.staff,e.measure)==(left.page,left.staff,left.measure)
+                    for k in e.head_ids}!=key
+                or any(e.rest_id is not None for e in es if (e.page,e.staff,e.measure)==(left.page,left.staff,left.measure))):
+            continue
+        rows.sort(key=lambda e:e.heads[0].step)
+        r=rows[0].rhythm
+        rhythm=replace(r,coverage_references=tuple(dict.fromkeys(q for e in rows for q in e.rhythm.coverage_references)))
+        merged.append(replace(rows[0],x=min(e.x for e in rows),heads=tuple(e.heads[0] for e in rows),
+                              rhythm=rhythm,group_reference='provisional isolated displaced whole-head stack / shared ledger '+','.join(link.ledger_sources)))
+        consumed.update(ids);groups.append(tuple(e.head_ids[0] for e in rows))
+    blocked.update(k for pair in stack_read.adjacent_stacks for group in pair for k in group)
     for st in stack_read.stacks:
         ids=st.head_ids
         if len(ids)<2 or len(set(ids))!=len(ids) or set(ids)&(blocked|consumed) or not set(ids)<=set(by):continue
@@ -187,7 +223,7 @@ def screen_native_polyphony(scope,replay,crossings,event_read,rest_read,matches,
 
     Reuse the exact visual and source-event membership preparation used by
     the ordinary screen. Distinct staff paths must agree with the shared
-    horizontal ordering of pitched onsets. An optional isolated aligned
+    horizontal ordering of pitched onsets. An optional isolated aligned or independently linked displaced
     whole-head stack is a separately declared provisional chord grouping;
     competing stack evidence must be explicitly supplied, even if empty.
     No reference-guided choices.

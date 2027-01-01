@@ -36,3 +36,48 @@ class ArcTests(unittest.TestCase):
         self.assertIsNone(filled_arc_ribbon(bad,10))
         read=read_native_arcs((self.arc,),self.heads[:1],self.scopes,self.staves,document=self.doc,page=2)
         self.assertIsNone(read[0].preferred)
+
+    def test_long_baseline_and_steep_rotated_ribbon(self):
+        from math import cos,sin,pi
+        def transform(fn):
+            return replace(self.arc,commands=tuple((op,tuple(fn(x,y) for x,y in pts))
+                           for op,pts in self.arc.commands))
+        long=transform(lambda x,y: (26+10*(x-26),y))
+        self.assertIsNotNone(filled_arc_ribbon(long,10))
+        self.assertIsNone(filled_arc_ribbon(transform(lambda x,y:(26+15*(x-26),y)),10))
+        angle=pi/3
+        steep=transform(lambda x,y:(26+(x-26)*cos(angle)-(y-32)*sin(angle),
+                                   32+(x-26)*sin(angle)+(y-32)*cos(angle)))
+        ribbon=filled_arc_ribbon(steep,10)
+        self.assertIsNotNone(ribbon)
+        self.assertEqual(ribbon.side,-1)
+        # Its endpoints are ordered but its controls need not be monotone
+        # along the page x axis. A broad crossing/cap still fails.
+        bad=replace(steep,commands=steep.commands[:2]+(('l',((150,150),)),)+steep.commands[3:])
+        self.assertIsNone(filled_arc_ribbon(bad,10))
+
+    def test_inward_whole_head_edges_require_same_written_step(self):
+        def transform(x,y):return 37+(x-26)*28/50,y+8
+        arc=replace(self.arc,commands=tuple((op,tuple(transform(x,y) for x,y in pts))
+                    for op,pts in self.arc.commands))
+        heads=tuple(replace(h,match=replace(h.match,preferred='notehead.whole')) for h in self.heads)
+        read=read_native_arcs((arc,),heads,self.scopes,self.staves,document=self.doc,page=2)
+        self.assertEqual(read[0].preferred.alternatives,('tie','slur'))
+        other=replace(heads[1],positions=(replace(heads[1].position,step=heads[1].position.step+1),))
+        read=read_native_arcs((arc,),(heads[0],other),self.scopes,self.staves,document=self.doc,page=2)
+        self.assertIsNone(read[0].preferred)
+        read=read_native_arcs((arc,),self.heads,self.scopes,self.staves,document=self.doc,page=2)
+        self.assertIsNone(read[0].preferred)
+
+    def test_stemmed_inward_edge_and_competing_placements(self):
+        from smart_music_recognition.vector_evidence import Rule
+        h=place([gm(1,'notehead.filled',(20,36,32,44))],[Rule(32,5,32,40,'stem',.6)])[0]
+        h=replace(h,positions=(replace(h.position,measure=0),))
+        # Left endpoint x=37, i.e. half a staff space past the head edge.
+        arc=replace(self.arc,commands=tuple((op,tuple((37+(x-26)*39/50,y) for x,y in pts))
+                    for op,pts in self.arc.commands))
+        read=read_native_arcs((arc,),(h,self.heads[1]),self.scopes,self.staves,document=self.doc,page=2)
+        self.assertIsNotNone(read[0].preferred)
+        amb=replace(h,positions=(h.position,h.position))
+        read=read_native_arcs((arc,),(amb,self.heads[1]),self.scopes,self.staves,document=self.doc,page=2)
+        self.assertIsNone(read[0].preferred)

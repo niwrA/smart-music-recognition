@@ -65,12 +65,22 @@ def filled_arc_ribbon(path,spacing):
     if any(hypot(p[0]-q[0],p[1]-q[1])>.24*s for p,q in ((u[0],v[0]),(u[-1],v[-1]))):return None
     if any(hypot(p[0]-q[0],p[1]-q[1])>.55*s for p,q in zip(u[1:3],v[1:3])):return None
     left=tuple((a+b)/2 for a,b in zip(u[0],v[0]));right=tuple((a+b)/2 for a,b in zip(u[-1],v[-1]))
-    width=right[0]-left[0]
-    if not 1.65*s<=width<=40*s or abs(right[1]-left[1])>1.45*width:return None
+    width=right[0]-left[0];dy=right[1]-left[1]
+    length=hypot(width,dy)
+    # Long chords and steep grace-note connections require a baseline-
+    # relative shape check, not an absolute horizontal aspect ratio.
+    # Preserve the original family for ordinary arcs. The rotated variant
+    # requires positive horizontal progression at the endpoints and a
+    # bounded physical chord length.
+    rotated=abs(dy)>1.45*width or width<1.65*s
+    if not .5*s<=width<=64*s or not 1.65*s<=length<=66*s:return None
     ts=tuple(i/20 for i in range(21));aa=[_bezier(u,t) for t in ts];bb=[_bezier(v,t) for t in ts]
-    if any(y[0]<x[0]-.025*s for seq in (aa,bb) for x,y in zip(seq,seq[1:])):return None
+    def along(p):
+        return (width*(p[0]-left[0])+dy*(p[1]-left[1]))/length if rotated else p[0]
+    if any(along(y)<along(x)-.025*s for seq in (aa,bb) for x,y in zip(seq,seq[1:])):return None
     centre=[tuple((a+b)/2 for a,b in zip(p,q)) for p,q in zip(aa,bb)]
-    offsets=[(y-left[1]-(right[1]-left[1])*(x-left[0])/width)/s for x,y in centre]
+    offsets=[(width*(y-left[1])-dy*(x-left[0]))/((length if rotated else width)*s)
+             for x,y in centre]
     bend=offsets[10];side=1 if bend>0 else -1
     if not .19<=abs(bend)<=4 or any(side*o<.025 for o in offsets[3:-3]):return None
     # Signed perpendicular distance between corresponding ribbon edges.
@@ -119,21 +129,42 @@ def read_native_arcs(paths,heads,scopes,staves,*,document,page):
         usable=[r for r in ribbons.values() if r is not None]
         if not usable:continue
         ribbon=usable[0]
-        def endpoints(pos):
+        def endpoints(pos,side):
+            # Conventional anchor first; if absent, admit the specific
+            # inward edge placement of an arc (toward the connection).
+            # Do not silently resolve competing ordinary placements.
             result=[]
             for h,p,cx,cy in anchors:
                 s=staves[p.staff].spacing;r=ribbons[s]
                 if r is None:continue
                 dx=abs(pos[0]-cx)/s;gap=(pos[1]-cy)*r.side/s
                 if dx<=.56 and .43<=gap<=1.85:result.append((h,p,cx))
+            if result:return result
+            for h,p,cx,cy in anchors:
+                s=staves[p.staff].spacing;r=ribbons[s]
+                if r is None:continue
+                l,t,a,b=h.match.box
+                edge=a if side==1 else l
+                dx=side*(pos[0]-edge)/s;gap=(pos[1]-cy)*r.side/s
+                # A head-edge endpoint is inward-facing and either on
+                # the outward side of a stemmed head, or almost level
+                # with an unstemmed whole head (side-connected tie/slur).
+                if (-.1<=dx<=.58 and ((p.stems and .4<=gap<=1.65)
+                        or (h.match.preferred=='notehead.whole' and -.15<=gap<=.55))):
+                    result.append((h,p,cx))
             return result
-        left=endpoints(ribbon.left);right=endpoints(ribbon.right);links=[]
+        left=endpoints(ribbon.left,1);right=endpoints(ribbon.right,-1);links=[]
         # Competing staff or ambiguous endpoint placement is not removed
         # by failing to build a same-staff pair.
         if len(left)==1 and len(right)==1:
             h,p,x=left[0];g,q,z=right[0]
             a,b=owners[p.staff,p.measure],owners[q.staff,q.measure]
+            def whole_edge(h,p,pos):
+                cx=(h.match.box[0]+h.match.box[2])/2
+                return h.match.preferred=='notehead.whole' and abs(pos[0]-cx)>.56*staves[p.staff].spacing
+            edge_whole=whole_edge(h,p,ribbon.left) or whole_edge(g,q,ribbon.right)
             if (h.position is not None and g.position is not None and p.staff==q.staff and x<z
+                    and (not edge_whole or (h.match.preferred==g.match.preferred=='notehead.whole' and p.step==q.step))
                     and (a.system,a.part_id)==(b.system,b.part_id) and p.measure<=q.measure):
                 r=ribbons[staves[p.staff].spacing]
                 ss=sorted((s for s in scopes if s.system==a.system and s.part_id==a.part_id and p.measure<=s.measure<=q.measure),key=lambda s:s.measure)

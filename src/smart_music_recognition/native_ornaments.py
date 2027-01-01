@@ -22,10 +22,18 @@ class WholeStack:
     steps: tuple[int,...]
 
 @dataclass(frozen=True)
+class WideLedgerStackLink:
+    left: tuple[int,...]
+    right: tuple[int,...]
+    anchor_heads: tuple[int,int]
+    ledger_sources: tuple[str,...]
+
+@dataclass(frozen=True)
 class WholeStackRead:
     stacks: tuple[WholeStack,...]
     adjacent_stacks: tuple[tuple[tuple[int,...],tuple[int,...]],...]
     unresolved_heads: tuple[int,...]
+    wide_ledger_links: tuple[WideLedgerStackLink,...] = ()
 
 def propose_whole_stacks(heads,staves,*,page):
     """Propose same-column unstemmed whole-head membership, not voice/time.
@@ -43,7 +51,8 @@ def propose_whole_stacks(heads,staves,*,page):
         if p is None or p.measure is None or p.stems or h.match.box is None or h.match.status!="preferred":
             unresolved.append(h.match.operation_id);continue
         grouped.setdefault((p.staff,p.measure),[]).append(h)
-    stacks=[];relations=[]
+    stacks=[];relations=[];wide=[]
+    by={h.match.operation_id:h for h in es}
     for (i,m),hs in sorted(grouped.items()):
         s=staves[i].spacing
         rows=[]
@@ -64,8 +73,24 @@ def propose_whole_stacks(heads,staves,*,page):
         for a,b in zip(local,local[1:]):
             if -.2*s<=b.box[0]-a.box[2]<=.55*s and min(abs(x-y) for x in a.steps for y in b.steps)==1:
                 relations.append((a.head_ids,b.head_ids))
+                # Stronger evidence: a positively placed, extended ledger
+                # is shared by adjacent heads in the two displaced columns.
+                # Preserve the physical pair and exact stroke identities.
+                links=[]
+                for x in a.head_ids:
+                    for y in b.head_ids:
+                        h,j=by[x],by[y]
+                        if abs(h.position.step-j.position.step)!=1:continue
+                        l={r.source:r for r in h.position.ledgers if r.x1-r.x0>3.4*s}
+                        r={r.source:r for r in j.position.ledgers if r.x1-r.x0>3.4*s}
+                        shared=tuple(sorted(k for k in l.keys()&r.keys() if l[k]==r[k]
+                             and l[k].x0<=min(h.match.box[0],j.match.box[0])
+                             and l[k].x1>=max(h.match.box[2],j.match.box[2])))
+                        if shared:links.append((x,y,shared))
+                if len(links)==1:
+                    x,y,src=links[0];wide.append(WideLedgerStackLink(a.head_ids,b.head_ids,(x,y),src))
         stacks.extend(local)
-    return WholeStackRead(tuple(stacks),tuple(relations),tuple(sorted(unresolved)))
+    return WholeStackRead(tuple(stacks),tuple(relations),tuple(sorted(unresolved)),tuple(wide))
 
 @dataclass(frozen=True)
 class ReviewedWholeGroup:

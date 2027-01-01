@@ -34,3 +34,35 @@ class HybridMatrixTests(unittest.TestCase):
         with self.assertRaises(ValueError):run((replace(cells[0],scope=replace(cells[0].scope,measure=8)),)+cells[1:])
         reused=replace(cells[1],events=(replace(cells[1].events[0],glyphs=cells[0].events[0].glyphs),))
         with self.assertRaises(ValueError):run((cells[0],reused)+cells[2:])
+
+    def test_octave_span_preserved_and_clipped_run_rejected(self):
+        from smart_music_recognition.native_hybrid_matrix import MatrixOctaveSpan
+        from test_native_octave_export import fixture as octave_fixture, export
+        p,own=octave_fixture()
+        ctx=HybridPartContext(p.id,p.name,p.clefs,p.fifths,p.meter)
+        bound=MatrixOctaveSpan(p.id,('1','2'),p.octave_spans[0])
+        matrix=inspect_hybrid_matrix((ctx,),('1','2'),p.measures,octave_spans=(bound,))
+        self.assertEqual(matrix.complete_runs,(('1','2'),))
+        self.assertEqual(matrix.parts(),(p,))
+        self.assertEqual(export(matrix.parts()[0],own),export(p,own))
+        for selection in (('1',),('2',)):
+            with self.assertRaises(ValueError):matrix.parts(selection)
+        with self.assertRaises(ValueError):
+            inspect_hybrid_matrix((ctx,),('1','2'),p.measures[:1],octave_spans=(bound,))
+        with self.assertRaises(ValueError):
+            inspect_hybrid_matrix((ctx,),('1','2'),p.measures,octave_spans=(bound,bound))
+
+    def test_ensemble_gap_blocks_complete_octave_span_not_just_missing_column(self):
+        from smart_music_recognition.native_hybrid_matrix import MatrixOctaveSpan
+        from test_native_octave_export import fixture as octave_fixture
+        p,_=octave_fixture()
+        ctx=HybridPartContext(p.id,p.name,p.clefs,p.fifths,p.meter)
+        qctx=replace(ctx,id='Q')
+        bound=MatrixOctaveSpan(p.id,('1','2'),p.octave_spans[0])
+        m=p.measures[0]
+        q1=replace(m,scope=replace(m.scope,part_id='Q',staffs=(2,3)),
+                   events=tuple(replace(e,staff=e.staff+2,glyphs=tuple(g+100 for g in e.glyphs)) for e in m.events))
+        matrix=inspect_hybrid_matrix((ctx,qctx),('1','2'),p.measures+(q1,),octave_spans=(bound,))
+        self.assertEqual(matrix.missing,(('Q','2'),))
+        self.assertEqual(matrix.complete_runs,())
+        with self.assertRaises(ValueError):matrix.parts(('1',))

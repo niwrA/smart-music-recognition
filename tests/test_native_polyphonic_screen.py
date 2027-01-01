@@ -88,3 +88,40 @@ class NativePolyphonicTests(unittest.TestCase):
         self.assertEqual(len(m.voices),2)
         with self.assertRaises(ValueError):validate_part_measure(m)
         with self.assertRaises(ValueError):project_polyphonic_candidate(self.f.scope,poly,replace(ps,pitches=ps.pitches[:1]),own,measure_number='1',capacity=1,reference='fixture')
+
+class DisplacedWholeChordTests(unittest.TestCase):
+    def setUp(self):
+        from smart_music_recognition.native_ornaments import propose_whole_stacks
+        from smart_music_recognition.vector_notes import place_vector_heads
+        from smart_music_recognition.vector_evidence import BarBoundary,Rule
+        from test_glyph_relations import gm,staff
+        from smart_music_recognition.native_events import assemble_native_events,apply_native_rhythm_coverage,RhythmCoverage
+        sf=staff()
+        heads=[gm(1,"notehead.whole",(30,-9,48,1)),gm(2,"notehead.whole",(47,-14,65,-4)),
+               gm(3,"notehead.whole",(47,10,65,20))]
+        # staff top 10; heads align to steps -3,-4,+1.
+        rules=(Rule(26,0,69,0,"wide",.6),Rule(43,-10,69,-10,"upper",.6))
+        bs={0:(BarBoundary(0,(),"left"),BarBoundary(200,(),"right"))}
+        self.heads=place_vector_heads(heads,rules,[sf],page=2,boundaries=bs)
+        self.read=propose_whole_stacks(self.heads,[sf],page=2)
+        es=assemble_native_events(self.heads,page=2).events
+        self.events=tuple(apply_native_rhythm_coverage(e,RhythmCoverage(2,e.staff,0,e.head_ids,e.rest_id,True,True,"fixture coverage")) for e in es)
+
+    def test_isolated_wide_ledger_pair_groups_without_losing_heads(self):
+        self.assertEqual(len(self.read.wide_ledger_links),1)
+        link=self.read.wide_ledger_links[0]
+        self.assertEqual(link.anchor_heads,(1,2))
+        self.assertEqual(link.ledger_sources,("wide",))
+        result,groups=_group_aligned_wholes(self.events,self.read,())
+        self.assertEqual(groups,((2,1,3),))
+        self.assertEqual(result[0].head_ids,(2,1,3))
+        self.assertEqual(result[0].rhythm.durations,(F(4),))
+        self.assertIn('shared ledger wide',result[0].group_reference)
+
+    def test_missing_shared_evidence_opposed_or_extra_event_abstains(self):
+        self.assertEqual(_group_aligned_wholes(self.events,replace(self.read,wide_ledger_links=()),()),(self.events,()))
+        self.assertEqual(_group_aligned_wholes(self.events,self.read,((1,2),)),(self.events,()))
+        e=self.events[0]
+        extra=replace(e,heads=(replace(e.heads[0],id=4,step=5),),x=100)
+        self.assertEqual(_group_aligned_wholes(self.events+(extra,),self.read,()),(self.events+(extra,),()))
+        self.assertEqual(_group_aligned_wholes(self.events,replace(self.read,unresolved_heads=(3,)),()),(self.events,()))
