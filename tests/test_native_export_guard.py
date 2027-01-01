@@ -128,7 +128,7 @@ class ExportGuardTests(unittest.TestCase):
         import io, zipfile
         p, xml = fixture(); xml = xml.encode()
         verify_native_musicxml(xml, (p,))
-        container = b'<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/></rootfiles></container>'
+        container = b'<container><rootfiles><rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/></rootfiles></container>'
         def make(payload=xml, root=container, compression=zipfile.ZIP_STORED):
             f = io.BytesIO()
             with zipfile.ZipFile(f,'w') as z:

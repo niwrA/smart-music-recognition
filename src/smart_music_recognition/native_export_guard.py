@@ -192,21 +192,33 @@ def verify_native_musicxml(xml, parts):
 
 
 def verify_native_mxl(data, xml):
-    """Check the exact generated compressed container before publishing it."""
+    """Check exact generated MXL bytes against the MusicXML 4.0 contract."""
     from io import BytesIO
+    import struct
     import zipfile
     with zipfile.ZipFile(BytesIO(data)) as z:
         names = z.namelist()
         if names != ['mimetype', 'META-INF/container.xml', 'score.musicxml']:
             raise ValueError('unexpected or duplicate MXL members')
-        if (z.getinfo('mimetype').compress_type != zipfile.ZIP_STORED
+        marker = z.getinfo('mimetype')
+        if (marker.header_offset != 0 or marker.compress_type != zipfile.ZIP_STORED
+                or marker.flag_bits & 1 or marker.extra
                 or z.read('mimetype') != b'application/vnd.recordare.musicxml'):
             raise ValueError('invalid MXL mimetype')
+        # The local header is independent of the ZIP central directory.
+        if (data[:4] != b'PK\x03\x04' or len(data) < 38
+                or struct.unpack_from('<H', data, 6)[0] & 1
+                or struct.unpack_from('<H', data, 8)[0] != 0
+                or struct.unpack_from('<HH', data, 26) != (8, 0)
+                or data[30:38] != b'mimetype'):
+            raise ValueError('invalid MXL local mimetype header')
         c = ET.fromstring(z.read('META-INF/container.xml'))
-        ns = '{urn:oasis:names:tc:opendocument:xmlns:container}'
-        roots = c.findall(f'{ns}rootfiles/{ns}rootfile')
-        if (c.tag != ns+'container' or len(roots) != 1
-                or roots[0].get('full-path') != 'score.musicxml'
-                or roots[0].get('media-type') != 'application/vnd.recordare.musicxml+xml'
+        if (c.tag != 'container' or c.attrib or len(c) != 1
+                or c[0].tag != 'rootfiles' or c[0].attrib or len(c[0]) != 1):
+            raise ValueError('invalid MusicXML container structure')
+        r = c[0][0]
+        if (r.tag != 'rootfile' or len(r) or r.attrib != {
+                'full-path': 'score.musicxml',
+                'media-type': 'application/vnd.recordare.musicxml+xml'}
                 or z.read('score.musicxml') != xml or z.testzip() is not None):
             raise ValueError('MXL rootfile or integrity differs')

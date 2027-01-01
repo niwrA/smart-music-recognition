@@ -63,7 +63,8 @@ def compare_aligned_files(reference_path,prediction_path,*,parts,measure_pairs,a
     independent basis; neither measure offset nor voice permutation is fitted.
     Accepts score-partwise XML or compressed MusicXML.
     """
-    import io,zipfile,xml.etree.ElementTree as ET
+    import io
+    from .mxl_container import read_musicxml_payload
     from .polyphonic_evaluation import musicxml_poly_measure
     parts=tuple(parts);pairs=tuple(measure_pairs)
     if (not alignment_basis.strip() or not parts or not pairs
@@ -72,16 +73,7 @@ def compare_aligned_files(reference_path,prediction_path,*,parts,measure_pairs,a
         or len({str(a) for a,b in pairs})!=len(pairs)
         or len({str(b) for a,b in pairs})!=len(pairs)):
         raise ValueError("one-to-one explicit alignment and basis required")
-    def data(path):
-        if zipfile.is_zipfile(path):
-            with zipfile.ZipFile(path) as z:
-                c=ET.fromstring(z.read("META-INF/container.xml"))
-                roots=[e.get("full-path") for e in c.iter() if e.tag.rsplit("}",1)[-1]=="rootfile"]
-                if len(roots)!=1 or not roots[0]:raise ValueError("unique MXL rootfile required")
-                return z.read(roots[0])
-        from pathlib import Path
-        return Path(path).read_bytes()
-    r,p=data(reference_path),data(prediction_path)
+    r,p=read_musicxml_payload(reference_path),read_musicxml_payload(prediction_path)
     result=[]
     for pn,rn in pairs:
         ref={};pred={}

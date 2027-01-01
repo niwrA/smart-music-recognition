@@ -12,6 +12,7 @@ from .native_export import CLEFS, TYPES, _sub
 from .native_score import StaffOwnership, validate_part_measure
 from .native_slash_rhythm import SlashRhythmScreen
 from .native_export_guard import verify_native_mxl
+from .mxl_container import pack_musicxml
 from .pitch_context import staff_pitch
 from .native_lyrics import LyricToken
 from .native_octave_export import HybridOctaveSpan, plan_octave_export, OctaveDirection
@@ -433,17 +434,9 @@ def verify_hybrid_xml(xml,parts):
 
 
 def hybrid_mxl_bytes(parts,ownership,**kwargs):
-    """Use the verified MusicXML payload and existing MXL container contract."""
-    from io import BytesIO
-    import zipfile
+    """Use the verified MusicXML payload and shared MXL container contract."""
     xml=hybrid_musicxml_bytes(parts,ownership,**kwargs)
-    container=b'<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/></rootfiles></container>'
-    buf=BytesIO()
-    with zipfile.ZipFile(buf,'w') as z:
-        z.writestr('mimetype','application/vnd.recordare.musicxml',compress_type=zipfile.ZIP_STORED)
-        z.writestr('META-INF/container.xml',container,compress_type=zipfile.ZIP_DEFLATED)
-        z.writestr('score.musicxml',xml,compress_type=zipfile.ZIP_DEFLATED)
-    data=buf.getvalue();verify_native_mxl(data,xml);return data
+    data=pack_musicxml(xml);verify_native_mxl(data,xml);return data
 
 
 def propose_tuplet_group(events,positions,*,staff,numeral,numeral_x,actual,normal,spacing,supports,reference):

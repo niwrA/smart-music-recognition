@@ -3,12 +3,11 @@ from dataclasses import dataclass
 from fractions import Fraction
 from math import lcm
 from pathlib import Path
-from io import BytesIO
 import xml.etree.ElementTree as ET
-import zipfile
 from .native_score import validate_part_measure, source_id
 from .pitch_context import TOP
 from .native_export_guard import validate_export_source_matrix, verify_native_musicxml, verify_native_mxl
+from .mxl_container import pack_musicxml
 
 CLEFS={"treble-clef":("G",2),"bass-clef":("F",4),"alto-clef":("C",3),"tenor-clef":("C",4)}
 TYPES={Fraction(4):"whole",Fraction(2):"half",Fraction(1):"quarter",
@@ -119,13 +118,7 @@ def _write_event(mm,e,div,voice):
 def write_native_score(path,parts,*,measure_numbers,expected_part_ids,scope_reference,title=None):
     path=Path(path);xml=musicxml_bytes(parts,measure_numbers=measure_numbers,expected_part_ids=expected_part_ids,scope_reference=scope_reference,title=title)
     if path.suffix.lower()==".mxl":
-        container=b'<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/></rootfiles></container>'
-        buffer=BytesIO()
-        with zipfile.ZipFile(buffer,"w") as z:
-            z.writestr("mimetype","application/vnd.recordare.musicxml",compress_type=zipfile.ZIP_STORED)
-            z.writestr("META-INF/container.xml",container,compress_type=zipfile.ZIP_DEFLATED)
-            z.writestr("score.musicxml",xml,compress_type=zipfile.ZIP_DEFLATED)
-        data=buffer.getvalue()
+        data=pack_musicxml(xml)
         verify_native_mxl(data,xml)
         path.write_bytes(data)
     elif path.suffix.lower() in (".xml",".musicxml"):path.write_bytes(xml)
