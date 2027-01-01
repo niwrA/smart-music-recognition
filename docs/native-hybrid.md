@@ -93,6 +93,24 @@ full document completeness remain outside this bridge. Silent playback is a
 hint only. A complete *declared* matrix is not a claim that the original score
 is fully recognized.
 
+## Peer onset evidence
+
+`audit_parallel_onsets` independently checks a screened hybrid measure against
+other parts in the same exact physical bar. Only source-bound pitched and
+slash attacks vote. At least two distinct other parts must corroborate the
+same exact fractional onset within the explicit staff-space tolerance;
+conflicting nearby columns, rests and missing attacks do not vote. Different
+documents, physical bars, overlapping staff ownership and reused glyphs
+are rejected. This is diagnostic evidence, not a calibrated probability.
+
+`review_parallel_candidates` can propose a conditional preference among
+bounded hypotheses covering the same source cell and glyphs: one hypothesis
+must have multiple positive agreements, no peer contradictions, and all
+rivals must have positive contradictions. The method retains every audit,
+does not substitute pitches or add notes, and cannot resolve missing source
+membership or ambiguous notation on its own. It is not automatically
+invoked by the exporter. It cannot replace independent source review.
+
 ## Validation
 
 Original synthetic fixtures exercise mixed slash/pitched/rest timing, whole

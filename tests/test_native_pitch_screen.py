@@ -58,6 +58,10 @@ class PitchScreenTests(unittest.TestCase):
         r=screen_native_polyphonic_pitch(self.scope,self.replay((self.mark,m2)),poly,(self.mark,m2),(self.fence,),reference='fixture')
         self.assertTrue(r.unique)
         self.assertEqual(tuple(p.pitch for p in r.pitches),(Pitch('B',4,-1),Pitch('C',5,0)))
+        for foreign in (replace(poly,scope_id='another-cell'),
+                        replace(poly,document='b'*64)):
+            self.assertEqual(screen_native_polyphonic_pitch(self.scope,self.replay((self.mark,m2)),
+                         foreign,(self.mark,m2),(self.fence,),reference='fixture').status,'unresolved-rhythm')
         e2=replace(e2,heads=(replace(e2.heads[0],pitch=Pitch('B',4,None)),))
         poly=replace(poly,candidates=((replace(path,events=(path.events[0],replace(path.events[1],event=e2))),),))
         r=screen_native_polyphonic_pitch(self.scope,self.replay((self.mark,m2)),poly,(self.mark,m2),(self.fence,),reference='fixture')

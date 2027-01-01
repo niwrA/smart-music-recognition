@@ -106,7 +106,9 @@ def screen_native_polyphonic_pitch(scope,replay,polyphony,matches,fences,*,refer
     simultaneous accidentals. Written source events remain unchanged.
     """
     from .native_polyphonic_screen import PolyphonicScreen
-    if not isinstance(polyphony,PolyphonicScreen) or not polyphony.unique:
+    if (not isinstance(polyphony,PolyphonicScreen) or not polyphony.unique
+            or (polyphony.scope_id and polyphony.scope_id!=scope.id)
+            or (polyphony.document and polyphony.document!=replay.document)):
         return PitchScreen('unresolved-rhythm',(),reference)
     return _screen_voice_pitch(scope,replay,polyphony.staffs,matches,fences,
                                reference=reference,owned_overlaps=owned_overlaps)
