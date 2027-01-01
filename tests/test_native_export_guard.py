@@ -66,6 +66,11 @@ class ExportGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'reused or out of order'):
             validate_export_source_matrix((p,))
         for e in m.events + m.graces: e.source.measure = 1
+        with self.assertRaisesRegex(ValueError, 'duplicate source event member'):
+            validate_export_source_matrix((p,))
+        for e in m.events + m.graces:
+            for h in e.source.heads: h.id += 100
+            if e.source.rest_id is not None: e.source.rest_id += 100
         validate_export_source_matrix((p,))
         p.measures = p.measures[::-1]
         with self.assertRaisesRegex(ValueError, 'reused or out of order'):
@@ -77,6 +82,11 @@ class ExportGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'multiple owners'):
             validate_export_source_matrix((p,q))
         for e in q.measures[0].events + q.measures[0].graces: e.binding.staff += 2
+        with self.assertRaisesRegex(ValueError, 'duplicate source event member'):
+            validate_export_source_matrix((p,q))
+        for e in q.measures[0].events + q.measures[0].graces:
+            for h in e.source.heads: h.id += 100
+            if e.source.rest_id is not None: e.source.rest_id += 100
         validate_export_source_matrix((p,q))
         for e in q.measures[0].events + q.measures[0].graces: e.source.measure = 1
         with self.assertRaisesRegex(ValueError, 'not aligned'):
@@ -204,3 +214,11 @@ class StrictGeneratedGrammarTests(unittest.TestCase):
                 ('<duration>2</duration><voice>u</voice>', '<voice>u</voice><duration>2</duration>')):
             with self.subTest(new=new), self.assertRaises(ValueError):
                 verify_native_musicxml(xml.replace(old,new), (p,))
+
+    def test_page_local_member_ids_can_repeat_on_distinct_pages(self):
+        import copy
+        p, _ = fixture(); m = copy.deepcopy(p.measures[0]); m.number = '2'
+        for e in m.events + m.graces:
+            e.source.page = e.binding.page = 2
+        p.measures += (m,)
+        validate_export_source_matrix((p,))

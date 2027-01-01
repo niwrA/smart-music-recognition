@@ -46,3 +46,15 @@ class TupletVoicesTests(unittest.TestCase):
         p=a['placements'][0]
         self.assertEqual(screen_native_polyphonic_tuplets(**(a|{'placements':(replace(p,document='wrong'),)})).status,'unresolved-tuplet-placement')
         self.assertEqual(screen_native_polyphonic_tuplets(**(a|{'replay':replace(a['replay'],accounted=())})).status,'unresolved-visual')
+
+    def test_bracket_ink_cannot_be_reused_as_other_notation(self):
+        es,p=self.fixture()
+        chord=replace(es[0],heads=es[0].heads+(replace(es[0].heads[0],id=p.numeral,step=8),))
+        dot=replace(es[0],rhythm=replace(es[0].rhythm,dot_sources=(p.numeral,)))
+        flag=replace(es[0],rhythm=replace(es[0].rhythm,flag_sources=(p.numeral,)))
+        accidental=replace(es[0],heads=(replace(es[0].heads[0],accidental_sources=(p.numeral,)),))
+        beam=replace(es[0],rhythm=replace(es[0].rhythm,secondary_beams=(p.halves[0],)))
+        for conflict in (chord,dot,flag,accidental,beam):
+            with self.subTest(conflict=conflict):
+                r=search_native_tuplet_voices((conflict,*es[1:]),(p,),2,spacing=10,reference='fixture')
+                self.assertEqual((r.status,r.paths,r.nodes),('unresolved-group-membership',(),0))

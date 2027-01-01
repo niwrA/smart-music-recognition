@@ -60,3 +60,32 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(scope_coverage_status((a,b),results,crossings),
                          {a.id:'unresolved-crossing',b.id:'unresolved-crossing'})
         self.assertEqual(audit_source_crossings((a,b),results,structural_operation_ids=('op:1',)),())
+
+    def test_part_group_cannot_alias_another_instrument_or_reverse_staffs(self):
+        from dataclasses import replace
+        for bindings in (
+                tuple(replace(b,part_id='V1',part_staff=2) if b.part_id=='V2' else b for b in self.own.bindings),
+                tuple(replace(b,part_staff=3-b.part_staff) if b.part_id=='B' else b for b in self.own.bindings)):
+            with self.assertRaisesRegex(ValueError,'ordered complete'):
+                propose_measure_scopes(self.layout,self.staves,self.rules,StaffOwnership(bindings),page_size=(300,280))
+
+    def test_missing_and_duplicate_replays_do_not_certify_ownership(self):
+        from types import SimpleNamespace as N
+        a,b=self.scopes[:2]
+        replay=lambda s: N(page=s.page,document='local',region=s.region,scale=3,
+                            inventory=(N(id='op:1'),),audit=N(eligible=True))
+        partial=((a.id,replay(a)),)
+        with self.assertRaisesRegex(ValueError,'complete scope'):
+            audit_source_crossings((a,b),partial,structural_operation_ids=())
+        self.assertEqual(scope_coverage_status((a,b),partial,()),
+                         {a.id:'unresolved-incomplete-page',b.id:'not-audited'})
+        with self.assertRaisesRegex(ValueError,'distinct matching page'):
+            audit_source_crossings((a,b),partial+partial,structural_operation_ids=())
+        with self.assertRaisesRegex(ValueError,'distinct matching page'):
+            audit_source_crossings((a,a),partial,structural_operation_ids=())
+        repeated=replay(a);repeated.inventory+=repeated.inventory
+        with self.assertRaisesRegex(ValueError,'regional inventory'):
+            audit_source_crossings((a,b),((a.id,repeated),(b.id,replay(b))),structural_operation_ids=())
+        changed=replay(b);changed.inventory=(N(id='op:1',operator='different'),)
+        with self.assertRaisesRegex(ValueError,'changed across scopes'):
+            audit_source_crossings((a,b),((a.id,replay(a)),(b.id,changed)),structural_operation_ids=())

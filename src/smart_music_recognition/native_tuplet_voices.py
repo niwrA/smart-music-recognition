@@ -53,7 +53,14 @@ def search_native_tuplet_voices(events,placements,capacity,*,spacing,reference,m
         if any(a.x>=b.x for a,b in zip(rows,rows[1:])) or any(e.rhythm.basis=='whole-measure-rest' for e in rows):
             return TupletVoiceSearch('unresolved-group-membership',(),0)
         groups.update(p.event_glyphs);numerals.add(p.numeral);paints.update(p.halves);members.append(rows)
-    if numerals&set(by):return TupletVoiceSearch('unresolved-group-membership',(),0)
+    # The first head is an event lookup key, not its complete physical ink.
+    # Numerals and bracket paint must have an independent notation role.
+    event_glyphs={h.id for e in es for h in e.heads}|{e.rest_id for e in es if e.rest_id is not None}
+    event_glyphs.update(i for e in es for i in e.rhythm.flag_sources+e.rhythm.dot_sources)
+    event_glyphs.update(i for e in es for h in e.heads for i in h.accidental_sources)
+    event_paints={i for e in es for i in e.rhythm.primary_beams+e.rhythm.secondary_beams}
+    if numerals&event_glyphs or paints&event_paints:
+        return TupletVoiceSearch('unresolved-group-membership',(),0)
     nodes=0;found=[];choices=[]
     class Budget(Exception):pass
     def tick(n=1):

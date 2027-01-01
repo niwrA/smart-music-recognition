@@ -32,13 +32,16 @@ def propose_measure_scopes(layout,staves,rules,ownership,*,page_size,outer_space
         raise ValueError('resolved physical layout and page size required')
     if tuple(i for p in layout.parts for i in p.staffs)!=layout.staffs:raise ValueError('exclusive part tiling required')
     bindings={(b.page,b.system,b.staff):b for b in ownership.bindings}
-    result=[]
+    result=[]; part_ids=set()
     bar_sources={x for ids in layout.boundary_sources for x in ids}
     for group in layout.parts:
         inds=group.staffs
         bs=[bindings.get((layout.page,layout.index,i)) for i in inds]
         if any(b is None for b in bs) or len({b.part_id for b in bs})!=1:raise ValueError('consistent explicit part identity required')
         part=bs[0].part_id
+        if part in part_ids or tuple(b.part_staff for b in bs)!=tuple(range(1,len(bs)+1)):
+            raise ValueError('distinct parts and ordered complete part staff bindings required')
+        part_ids.add(part)
         a,b=staves[inds[0]],staves[inds[-1]];s=min(staves[i].spacing for i in inds)
         top=(staves[inds[0]-1].bottom+a.top)/2 if inds[0]>0 else a.top-outer_spaces*s
         bot=(b.bottom+staves[inds[-1]+1].top)/2 if inds[-1]+1<len(staves) else b.bottom+outer_spaces*s
@@ -100,19 +103,33 @@ def _matching_region(scope,result):
             and all(abs(x-y)<=1/result.scale+1e-6 for x,y in zip(scope.region,result.region)))
 
 
+def _scope_replays(scopes,results):
+    """Validate the independently observed scope matrix before counting ink."""
+    scopes=tuple(scopes);results=tuple(results)
+    by={s.id:s for s in scopes};rs=dict(results);atoms={}
+    if (len(by)!=len(scopes) or len(rs)!=len(results) or not set(rs)<=set(by)
+            or len({s.page for s in scopes})!=1 or len({r.document for r in rs.values()})>1):
+        raise ValueError('distinct matching page scopes required')
+    for sid,r in rs.items():
+        if not _matching_region(by[sid],r) or len({o.id for o in r.inventory})!=len(r.inventory):
+            raise ValueError('distinct matching regional inventory required')
+        for op in r.inventory:
+            if atoms.setdefault(op.id,op)!=op:
+                raise ValueError('source operation changed across scopes')
+    return by,rs
+
+
 def audit_source_crossings(scopes,results,*,structural_operation_ids):
     """Report nonstructural ink visible in multiple physical fences.
 
     A source crossing is not an inferred migration or ownership decision;
     it can be a boundary neighbor, a tie or other legitimate structure.
+    Missing scope replays cannot establish absence of a crossing.
     """
-    scopes=tuple(scopes);results=tuple(results)
-    if len({s.page for s in scopes})!=1 or len({r.document for _,r in results})>1:
-        raise ValueError('one exact page source required')
-    by={s.id:s for s in scopes};seen={}
+    by,rs=_scope_replays(scopes,results);seen={}
+    if set(by)!=set(rs):raise ValueError('complete scope replay required for crossing audit')
     structural=set(structural_operation_ids)
-    for sid,result in results:
-        if sid not in by or not _matching_region(by[sid],result):raise ValueError('unmatched scope')
+    for sid,result in rs.items():
         for op in result.inventory:
             if op.id not in structural:seen.setdefault(op.id,[]).append(sid)
     out=[]
@@ -153,12 +170,15 @@ def event_scope_claims(scope,event_read,rest_read,*,glyphs,document):
 
 def scope_coverage_status(scopes,results,crossings):
     """Keep local pixel completeness separate from physical scope safety."""
-    by={s.id:s for s in scopes};out={}
+    by,rs=_scope_replays(scopes,results);out={}
     crossing_ids={sid for c in crossings for sid in c.scope_ids}
-    for sid,result in results:
-        if sid not in by or not _matching_region(by[sid],result) or sid in out:
-            raise ValueError('distinct matching scope results required')
-        out[sid]=('unresolved-crossing' if sid in crossing_ids
+    if not crossing_ids<=set(rs):raise ValueError('crossing refers to unaudited scope')
+    complete=set(by)==set(rs)
+    for sid in by:
+        result=rs.get(sid)
+        out[sid]=('not-audited' if result is None
+                  else 'unresolved-crossing' if sid in crossing_ids
+                  else 'unresolved-incomplete-page' if not complete
                   else 'complete-local-candidate' if result.audit.eligible
                   else 'unresolved-visual')
     return out

@@ -22,6 +22,7 @@ def validate_export_source_matrix(parts):
     staff is not inferred to be silent. Separate source part files and
     deliberately empty cross-staff measures need a richer scope contract.
     """
+    parts = tuple(parts)
     columns = None
     reverse = {}
     forward = {}
@@ -55,6 +56,18 @@ def validate_export_source_matrix(parts):
         if columns is not None and physical != columns:
             raise ValueError('parts are not aligned to the same physical source bars')
         columns = physical
+    # Source glyph ordinals are page-local, not staff-local. A second
+    # part or bar cannot legitimize reusing a physical head or rest.
+    source_members = set()
+    for p in parts:
+        for m in p.measures:
+            for e in m.events + m.graces:
+                s = e.source
+                for member in [h.id for h in s.heads] if s.heads else [s.rest_id]:
+                    identity = (s.page, member)
+                    if identity in source_members:
+                        raise ValueError('duplicate source event member across score')
+                    source_members.add(identity)
 
 
 def _shape(node, tags, attributes=()):
