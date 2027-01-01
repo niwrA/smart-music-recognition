@@ -48,3 +48,22 @@ class ResidualTests(unittest.TestCase):
                           replace(op,unresolved_regions=('r','r'))):
             with self.assertRaisesRegex(ValueError,'region accounting'):
                 rank_residual_groups((malformed,))
+
+    def test_member_aliases_across_disjoint_regions_are_not_new_sources(self):
+        a=PaintOperation('a','Tj','text',('glyph:1',))
+        b=PaintOperation('b','TJ','text',('glyph:1','glyph:2'))
+        with self.assertRaisesRegex(ValueError,'aliases distinct paint'):
+            collect_page_residuals((('left',result((a,),('a',))),('right',result((b,)))))
+
+    def test_duplicate_members_and_claims_are_invalid(self):
+        a=PaintOperation('a','Tj','text',('glyph:1','glyph:1'))
+        with self.assertRaisesRegex(ValueError,'duplicate atomic'):
+            collect_page_residuals((('r',result((a,))),))
+        b=PaintOperation('b','Tj','text',('glyph:1',))
+        with self.assertRaisesRegex(ValueError,'inventory or claims'):
+            collect_page_residuals((('r',result((b,),('b','b'))),))
+
+    def test_distinct_opaque_operations_without_members_stay_unresolved(self):
+        a,b=(PaintOperation(i,'Do','xobject',()) for i in ('a','b'))
+        ops=collect_page_residuals((('r',result((a,b))),))
+        self.assertEqual(rank_residual_groups(ops)[0].wholly_unexplained_sources,2)

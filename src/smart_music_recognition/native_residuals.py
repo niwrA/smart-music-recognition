@@ -68,12 +68,20 @@ def collect_page_residuals(results,*,glyphs=(),paths=(),known_symbols=None,rule_
     if any(not isinstance(k,GlyphKey) or k.document!=doc or not isinstance(v,str) or not v.strip() for k,v in known.items()):
         raise ValueError('document-local symbol hypotheses required')
     rule_by={member for member in (rule_members or {}).values()}
-    grouped={}
+    grouped={}; member_owner={}
     for sid,result in results:
         ids=[op.id for op in result.inventory]
-        if len(set(ids))!=len(ids) or not set(result.accounted)<=set(ids):
+        if (len(set(ids))!=len(ids) or len(set(result.accounted))!=len(result.accounted)
+                or not set(result.accounted)<=set(ids)):
             raise ValueError('invalid independent inventory or claims')
         for op in result.inventory:
+            # Direct source ordinals are exclusive even across disjoint
+            # regional inventories. Opaque operations may have no members.
+            if len(set(op.members))!=len(op.members):
+                raise ValueError('duplicate atomic source member')
+            for member in op.members:
+                if member_owner.setdefault(member,op.id)!=op.id:
+                    raise ValueError('source member aliases distinct paint operations')
             if op.id not in grouped:grouped[op.id]=[op,[],[]]
             acc=grouped[op.id]
             if acc[0]!=op:raise ValueError('source operation changed across scopes')

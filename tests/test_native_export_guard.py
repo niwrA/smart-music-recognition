@@ -180,3 +180,27 @@ class IndependentProjectionTests(unittest.TestCase):
         m.events[2].source.heads[0].id = 1
         with self.assertRaisesRegex(ValueError,'duplicate source event member'):
             verify_native_musicxml(xml,(p,))
+
+
+class StrictGeneratedGrammarTests(unittest.TestCase):
+    def test_ignored_playback_semantics_are_rejected(self):
+        p, xml = fixture()
+        for old, new in (
+                ('<note><pitch>', '<note attack="1"><pitch>'),
+                ('<grace slash="yes"/>', '<grace slash="yes" make-time="1"/>'),
+                ('</attributes>', '<transpose><chromatic>2</chromatic></transpose></attributes>'),
+                ('<sign>G</sign>', '<sign>G</sign><clef-octave-change>1</clef-octave-change>')):
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                self.assertNotEqual(xml, xml.replace(old,new))
+                verify_native_musicxml(xml.replace(old,new), (p,))
+
+    def test_duplicate_fields_and_wrong_order_are_rejected(self):
+        p, xml = fixture()
+        for old, new in (
+                ('<voice>u</voice>', '<voice>u</voice><voice>l</voice>'),
+                ('<step>C</step>', '<step>C</step><step>D</step>'),
+                ('<duration>4</duration></backup>', '<duration>4</duration><duration>2</duration></backup>'),
+                ('<divisions>2</divisions>', '<divisions>2</divisions><divisions>4</divisions>'),
+                ('<duration>2</duration><voice>u</voice>', '<voice>u</voice><duration>2</duration>')):
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                verify_native_musicxml(xml.replace(old,new), (p,))

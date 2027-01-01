@@ -57,6 +57,43 @@ def validate_export_source_matrix(parts):
         columns = physical
 
 
+def _shape(node, tags, attributes=()):
+    """Strict generated subset, not a general MusicXML schema validator."""
+    if (node is None or tuple(c.tag for c in node) != tuple(tags)
+            or set(node.attrib) - set(attributes)):
+        raise ValueError('unexpected generated XML structure or attributes')
+
+
+def _note_shape(n):
+    # The exporter writes only these elements, in this order, at most once.
+    order = ('grace', 'chord', 'pitch', 'rest', 'duration', 'voice',
+             'type', 'dot', 'accidental', 'staff')
+    tags = tuple(c.tag for c in n)
+    if any(t not in order for t in tags) or tags != tuple(t for t in order if t in tags):
+        raise ValueError('unexpected generated note sequence')
+    _shape(n, tags)
+    for c in n:
+        if c.tag == 'pitch':
+            _shape(c, ('step', 'alter', 'octave') if c.find('alter') is not None
+                   else ('step', 'octave'))
+            for v in c: _shape(v, ())
+        else:
+            _shape(c, (), ('slash',) if c.tag == 'grace' else
+                   ('measure',) if c.tag == 'rest' else ())
+            if c.tag == 'rest' and c.get('measure') not in (None, 'yes'):
+                raise ValueError('unsupported generated rest attribute')
+
+
+def _attribute_shape(a, first, staff_count):
+    tags = ('divisions', 'key', 'time', 'staves') + ('clef',)*staff_count if first else ('divisions',)
+    _shape(a, tags)
+    for c in a:
+        children = {'key': ('fifths',), 'time': ('beats', 'beat-type'),
+                    'clef': ('sign', 'line')}.get(c.tag, ())
+        _shape(c, children, ('number',) if c.tag == 'clef' else ())
+        for v in c: _shape(v, ())
+
+
 def _pitch(n):
     p = n.find('pitch')
     r = n.find('rest')
@@ -84,6 +121,8 @@ def _read_measure(mm, capacity):
                 raise ValueError('mid-measure attributes unsupported')
             continue
         if n.tag == 'backup':
+            _shape(n, ('duration',))
+            _shape(n[0], ())
             d = Fraction(int(n.findtext('duration')), div)
             if d <= 0 or cursor != capacity or d != capacity:
                 raise ValueError('backup does not return a complete voice to zero')
@@ -92,9 +131,7 @@ def _read_measure(mm, capacity):
             continue
         if n.tag != 'note':
             raise ValueError('unsupported exported measure element')
-        if any(c.tag not in ('grace', 'chord', 'pitch', 'rest', 'duration',
-                              'voice', 'type', 'dot', 'accidental', 'staff') for c in n):
-            raise ValueError('unsupported exported note element')
+        _note_shape(n)
         g = n.find('grace')
         grace = g is not None
         p = _pitch(n)
@@ -211,6 +248,7 @@ def verify_native_musicxml(xml, parts):
             a = mm.find('attributes')
             if a is None:
                 raise ValueError('missing measure attributes')
+            _attribute_shape(a, i == 0, len(p.clefs))
             if i == 0:
                 if (a.findtext('key/fifths') != str(p.fifths)
                         or a.findtext('time/beats') != str(p.meter[0])
@@ -219,8 +257,6 @@ def verify_native_musicxml(xml, parts):
                         or [(c.get('number'), c.findtext('sign'), c.findtext('line')) for c in a.findall('clef')]
                         != [(str(j), *_CLEF[c]) for j, c in enumerate(p.clefs, 1)]):
                     raise ValueError('serialized key, meter or staff context differs')
-            elif any(c.tag != 'divisions' for c in a):
-                raise ValueError('unexpected context change')
             if _read_measure(mm, capacity) != _expected_rows(m):
                 raise ValueError('serialized musical events differ from owned model')
 
