@@ -64,3 +64,7 @@ class RhythmScreenTests(unittest.TestCase):
     def test_slash_must_not_pass_pitched_rhythm_screen(self):
         slash=gm(2,'notehead.slash',(80,20,92,40))
         self.assertEqual(self.screen(marks=(self.mark,slash)).status,'unsupported-rhythmic-slash')
+
+    def test_tuplet_must_not_pass_ordinary_rhythm_screen(self):
+        mark=gm(2,'tuplet.number',(80,20,92,40))
+        self.assertEqual(self.screen(marks=(self.mark,mark)).status,'unsupported-tuplet')

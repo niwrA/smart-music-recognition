@@ -1,0 +1,60 @@
+import unittest
+from dataclasses import replace
+from fractions import Fraction as F
+from test_glyph_relations import gm,staff,place,DOC
+from test_vector_rhythm import band
+from smart_music_recognition.vector_evidence import Rule
+from smart_music_recognition.vector_rhythm import find_vector_beams
+from smart_music_recognition.native_events import assemble_native_events
+from smart_music_recognition.native_measure_scopes import MeasureScope
+from smart_music_recognition.native_tuplets import read_native_beam_tuplets
+
+
+class NativeTupletTests(unittest.TestCase):
+    def fixture(self):
+        hs=place([gm(i,'notehead.filled',(x-12,36,x,44)) for i,x in enumerate((30,60,90),1)],
+                 [Rule(x,10,x,40,str(x),.6) for x in (30,60,90)])
+        beams=find_vector_beams([band(10,30,10,90,10)],hs,[staff()],page=2)
+        events=assemble_native_events(hs,beams=beams,page=2)
+        bs=tuple(replace(b,measure=0) for b in beams)
+        events=replace(events,events=tuple(replace(e,measure=0) for e in events.events))
+        mark=replace(gm(20,'tuplet.number',(57,1,63,8)),alternatives=(('tuplet.number',.01,1,4),))
+        s=MeasureScope(2,0,'P',(0,),0,(0,0,120,100),(),())
+        return dict(marks=(mark,),beams=bs,event_read=events,scopes=(s,),staves=(staff(),),document=DOC,page=2,
+                    reviewed_digits={(1,4):3},normal_options={3:(2,4)})
+    def test_positive_beam_and_digit(self):
+        a=self.fixture();r=read_native_beam_tuplets(**a)[0]
+        self.assertEqual(r.status,'unique-placement');self.assertEqual(r.preferred.heads,(1,2,3))
+        self.assertIn(F(1,2),r.preferred.written_options)
+        self.assertEqual(r.reviewed_group(2,reference='reviewed').normal,2)
+        with self.assertRaises(ValueError):r.reviewed_group(1,reference='reviewed')
+    def test_no_ratio_or_digit_inference(self):
+        a=self.fixture();r=read_native_beam_tuplets(**(a|{'reviewed_digits':{}}))[0];self.assertEqual(r.status,'unresolved-digit')
+        r=read_native_beam_tuplets(**(a|{'normal_options':{}}))[0];self.assertIsNotNone(r.preferred)
+        with self.assertRaises(ValueError):r.reviewed_group(2,reference='meter guess')
+    def test_positive_position_and_membership_required(self):
+        a=self.fixture();m=a['marks'][0]
+        for bad in (replace(m,box=(100,1,106,8)),replace(m,box=(57,22,63,29))):
+            self.assertEqual(read_native_beam_tuplets(**(a|{'marks':(bad,)}))[0].status,'unresolved-placement')
+        e=a['event_read'];self.assertEqual(read_native_beam_tuplets(**(a|{'event_read':replace(e,events=e.events[:2])}))[0].status,'unresolved-placement')
+        self.assertEqual(read_native_beam_tuplets(**(a|{'scopes':(replace(a['scopes'][0],staffs=(1,)),)}))[0].status,'unresolved-placement')
+    def test_competing_numerals(self):
+        a=self.fixture();m=replace(gm(21,'tuplet.number',(57,1,63,8)),alternatives=a['marks'][0].alternatives)
+        r=read_native_beam_tuplets(**(a|{'marks':a['marks']+(m,)}))
+        self.assertEqual([x.status for x in r],['competing-numerals','competing-numerals'])
+
+class BracketTests(unittest.TestCase):
+    def test_two_filled_bracket_halves(self):
+        from smart_music_recognition.vector_shapes import PaintedPath
+        from smart_music_recognition.native_tuplets import bracket_half,propose_native_tuplet_brackets
+        def path(i,pts):return PaintedPath(2,i,tuple(('m' if j==0 else 'l',(q,)) for j,q in enumerate(pts))+(('h',()),),'nonzero')
+        a=path(51,((17,0),(55,0),(55,1),(18,1),(18,7),(17,7)))
+        b=path(52,((82,0),(65,0),(65,1),(81,1),(81,7),(82,7)))
+        self.assertEqual(bracket_half(a,10).side,'left');self.assertEqual(bracket_half(b,10).side,'right')
+        f=NativeTupletTests().fixture();mark=replace(f['marks'][0],box=(57,-3,63,4));scope=replace(f['scopes'][0],region=(0,-20,120,100))
+        r=propose_native_tuplet_brackets(mark,(a,b),f['event_read'],(scope,),f['staves'],actual=3,normal_options=(2,),document=DOC,page=2)
+        self.assertEqual(len(r),1);self.assertEqual(r[0].event_glyphs,(1,2,3));self.assertEqual(r[0].halves,(51,52))
+        group=r[0].reviewed_group(2,F(1,2),(F(1,2),)*3,reference='source reviewed')
+        self.assertTrue(group.bracket);self.assertEqual(group.unit,F(1,2))
+        with self.assertRaises(ValueError):r[0].reviewed_group(2,F(1,4),(F(1,2),)*3,reference='invalid unit')
+        self.assertEqual(propose_native_tuplet_brackets(mark,(a,),f['event_read'],(scope,),f['staves'],actual=3,normal_options=(2,),document=DOC,page=2),())

@@ -108,3 +108,18 @@ class HybridMultiBarTests(unittest.TestCase):
         m=from_pitched_measure(scope,reviewed,document='synthetic',reference='fixture')
         self.assertEqual(timing_rows(m,2)[0][0][3].pitches,(head.pitch,))
         with self.assertRaises(ValueError):from_pitched_measure(replace(scope,staffs=(1,)),reviewed,document='synthetic',reference='fixture')
+
+class MixedValueTupletTests(unittest.TestCase):
+    def test_explicit_mixed_written_value_unit(self):
+        parts,own=fixture();p=parts[0];m=p.measures[0]
+        # Two members occupying three written eighth subdivisions, elapsed one quarter.
+        a,b,c,ch,rest=m.events
+        a=replace(a,written=F(1));g=replace(m.tuplets[0],glyphs=(1,2),unit=F(1,2))
+        m=replace(m,events=(a,b,ch,rest),tuplets=(g,));parts=(replace(p,measures=(m,)),parts[1])
+        xml=export(parts,own);root=ET.fromstring(xml)
+        self.assertEqual([x.text for x in root.findall('.//normal-type')],['eighth','eighth'])
+        self.assertEqual([q.get('type') for q in root.findall('.//tuplet')],['start','stop'])
+        self.assertEqual([r[2] for r in timing_rows(m,2)[0]][:2],[F(2,3),F(1,3)])
+        for bad in (replace(g,unit=None),replace(g,unit=F(1,4))):
+            with self.assertRaises(ValueError):timing_rows(replace(m,tuplets=(bad,)),2)
+        with self.assertRaises(ValueError):verify_hybrid_xml(xml.replace(b'<normal-type>eighth',b'<normal-type>quarter',1),parts)

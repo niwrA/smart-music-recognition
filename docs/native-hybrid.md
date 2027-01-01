@@ -19,9 +19,20 @@ ordered source event membership, bracket visibility and review provenance.
 `propose_tuplet_group` tests a source-derived contiguous beam/bracket run
 against the numeral position and equal written values. It cannot infer a
 numeral from meter mismatch. The current bounded contract allows nonnested
-same-staff equal-value groups of two through nine actual events. It does not
-read numeral shapes automatically or establish bracket/beam membership from
-raster input. Mixed-value, nested, and ambiguous groups abstain.
+same-staff groups of two through nine written subdivisions. Unequal values
+require an independently reviewed subdivision unit, and the sum of written
+values must equal the actual count times that unit. The separate
+`native_tuplets` reader associates frozen numeral identity
+examples (including reviewed digit value) with complete primary-beam groups
+using source-local staff, scope, center and gap geometry. It also proposes
+pairs of filled L-shaped bracket halves with matching slope, hook direction,
+thickness, numeral gap, and ordered event/stem endpoints. A bracket candidate
+can retain unequal written values and a different event count; it does not
+establish metrical timing or a uniquely reviewed ratio. The ordinary rhythm
+screen refuses recognized or competing tuplet labels. No automatic raster
+numeral recognition or nested groups are claimed. Explicitly reviewed
+mixed-value groups can be exported using a normal-type unit and exact rational
+timing; the bracket detector alone never establishes this review.
 
 ## Complete declared matrix, bounded notation subset
 

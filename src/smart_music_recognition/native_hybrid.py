@@ -31,8 +31,8 @@ class HybridEvent:
 class TupletGroup:
     """Explicit reviewed numeral/ratio and consecutive event membership.
 
-    This first subset supports equal written values, nonnested groups, and
-    actual events of a single staff. A meter mismatch never creates a group.
+    Supports nonnested groups of a single staff; unequal written values
+    require an explicitly reviewed subdivision unit. A meter mismatch never creates a group.
     """
     staff: int
     glyphs: tuple[int,...]  # ordered primary glyph of each member
@@ -41,6 +41,7 @@ class TupletGroup:
     normal: int
     reference: str
     bracket: bool = False  # independently reviewed written bracket visibility
+    unit: F | None = None  # reviewed written subdivision; required for unequal values
 
 
 @dataclass(frozen=True)
@@ -150,13 +151,18 @@ def timing_rows(m,capacity):
         local=[e for e in m.events if e.staff==t.staff];ids=[e.glyphs[0] for e in local]
         if (not t.reference.strip() or type(t.actual) is not int or type(t.normal) is not int
                 or not 2<=t.actual<=9 or not 1<=t.normal<=8 or t.actual==t.normal
-                or len(t.glyphs)!=t.actual or len(set(t.glyphs))!=t.actual or not set(t.glyphs)<=set(ids)
+                or not 2<=len(t.glyphs)<=18 or len(set(t.glyphs))!=len(t.glyphs) or not set(t.glyphs)<=set(ids)
                 or type(t.numeral) is not int or t.numeral<1 or t.numeral in source or type(t.bracket) is not bool):
             raise ValueError('invalid or unevidenced tuplet group')
-        first=ids.index(t.glyphs[0]);members=local[first:first+t.actual]
-        if (tuple(e.glyphs[0] for e in members)!=t.glyphs or len({e.written for e in members})!=1
+        first=ids.index(t.glyphs[0]);members=local[first:first+len(t.glyphs)]
+        if (tuple(e.glyphs[0] for e in members)!=t.glyphs
                 or any(e.whole_rest or e.glyphs[0] in groups for e in members)):
-            raise ValueError('noncontiguous, mixed-value or overlapping tuplet')
+            raise ValueError('noncontiguous or overlapping tuplet')
+        if t.unit is None:
+            if len(members)!=t.actual or len({e.written for e in members})!=1:
+                raise ValueError('unequal written values require a reviewed subdivision unit')
+        elif (t.unit not in TYPES or sum((e.written for e in members),F(0))!=t.actual*t.unit):
+            raise ValueError('written values do not fill the reviewed subdivision')
         source.add(t.numeral)
         for i,k in enumerate(t.glyphs):groups[k]=(t,i)
     for staff in m.scope.staffs:
@@ -226,9 +232,10 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
                     if pitch is not None and e.accidentals[k]:_sub(n,'accidental',{'double_sharp':'double-sharp','double_flat':'flat-flat'}.get(e.accidentals[k],e.accidentals[k]))
                     if g:
                         t,index=g;q=_sub(n,'time-modification');_sub(q,'actual-notes',t.actual);_sub(q,'normal-notes',t.normal)
+                        if t.unit is not None:_sub(q,'normal-type',TYPES[t.unit])
                     if e.slash:_sub(n,'stem',e.stem);_sub(n,'notehead','slash',filled='yes')
                     _sub(n,'staff',i)
-                    if g and not k and index in (0,t.actual-1):
+                    if g and not k and index in (0,len(t.glyphs)-1):
                         _sub(_sub(n,'notations'),'tuplet',type='start' if index==0 else 'stop',number='1',**({'bracket':'yes' if t.bracket else 'no'} if index==0 else {}))
         if any(a>=b for a,b in zip(locs,locs[1:])) or (columns is not None and columns!=locs):raise ValueError('unaligned or repeated physical bars')
         columns=locs
@@ -276,9 +283,9 @@ def verify_hybrid_xml(xml,parts):
                 else:
                     if n.findtext('type') not in types or dots not in (0,1):raise ValueError('unsupported written rhythm')
                     written=types[n.findtext('type')]*(F(3,2) if dots else 1)
-                if ratio is not None and [c.tag for c in ratio]!=['actual-notes','normal-notes']:raise ValueError('unexpected time-modification context')
-                r=None if ratio is None else (int(ratio.findtext('actual-notes')),int(ratio.findtext('normal-notes')))
-                if (r and (min(r)<=0 or d!=written*F(r[1],r[0]))) or (not r and d!=written):raise ValueError('serialized tuplet timing differs')
+                if ratio is not None and [c.tag for c in ratio] not in (['actual-notes','normal-notes'],['actual-notes','normal-notes','normal-type']):raise ValueError('unexpected time-modification context')
+                r=None if ratio is None else (int(ratio.findtext('actual-notes')),int(ratio.findtext('normal-notes')),ratio.findtext('normal-type'))
+                if (r and (min(r[:2])<=0 or (r[2] is not None and r[2] not in types) or d!=written*F(r[1],r[0]))) or (not r and d!=written):raise ValueError('serialized tuplet timing differs')
                 mark=None if tuplet is None else (tuplet.get('type'),tuplet.get('bracket'),tuplet.get('number'))
                 ps=None if pitch is None else (pitch.findtext('step'),int(pitch.findtext('alter','0')),int(pitch.findtext('octave')),n.findtext('accidental'))
                 if slash is not None:
@@ -296,13 +303,13 @@ def verify_hybrid_xml(xml,parts):
             if staff!=len(p.clefs) or cursor!=cap:raise ValueError('incomplete serialized timeline')
             expected=[]
             for i,t,d,e,g in timing_rows(m,cap)[0]:
-                staff=m.scope.staffs.index(i)+1;r=None if g is None else (g[0].actual,g[0].normal)
+                staff=m.scope.staffs.index(i)+1;r=None if g is None else (g[0].actual,g[0].normal,TYPES[g[0].unit] if g[0].unit is not None else None)
                 for k,ps in enumerate(e.pitches or (None,)):
                     mark=None
                     if g and not k:
                         group,index=g
                         if index==0:mark=('start','yes' if group.bracket else 'no','1')
-                        elif index==group.actual-1:mark=('stop',None,'1')
+                        elif index==len(group.glyphs)-1:mark=('stop',None,'1')
                     pitch=None if ps is None else (ps.letter,ps.alter,ps.octave,{'double_sharp':'double-sharp','double_flat':'flat-flat'}.get(e.accidentals[k],e.accidentals[k]))
                     expected.append((staff,t,d,e.written,e.slash,e.stem,e.whole_rest,r,mark,pitch))
             if rows!=expected:raise ValueError('serialized hybrid notation differs from reviewed source events')
