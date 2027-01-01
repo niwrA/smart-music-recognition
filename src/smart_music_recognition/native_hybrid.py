@@ -1,0 +1,353 @@
+"""Reviewed one-voice-per-staff bridge for pitched, slash and tuplet notation.
+
+This is a bounded export contract, not an automatic tuplet recognition claim.
+All rows retain physical glyph IDs and staff bindings. The caller must attest
+complete source coverage and review pitch/tuplet interpretation independently.
+"""
+from dataclasses import dataclass
+from fractions import Fraction as F
+from math import lcm
+import xml.etree.ElementTree as ET
+from .native_export import CLEFS, TYPES, _sub
+from .native_score import StaffOwnership, validate_part_measure
+from .native_slash_rhythm import SlashRhythmScreen
+from .native_export_guard import verify_native_mxl
+from .pitch_context import staff_pitch
+
+
+@dataclass(frozen=True)
+class HybridEvent:
+    staff: int
+    glyphs: tuple[int,...]
+    written: F
+    pitches: tuple = ()
+    accidentals: tuple = ()
+    slash: bool = False
+    stem: str | None = None
+    whole_rest: bool = False
+
+
+@dataclass(frozen=True)
+class TupletGroup:
+    """Explicit reviewed numeral/ratio and consecutive event membership.
+
+    This first subset supports equal written values, nonnested groups, and
+    actual events of a single staff. A meter mismatch never creates a group.
+    """
+    staff: int
+    glyphs: tuple[int,...]  # ordered primary glyph of each member
+    numeral: int           # separate physical numeral glyph
+    actual: int
+    normal: int
+    reference: str
+    bracket: bool = False  # independently reviewed written bracket visibility
+
+
+@dataclass(frozen=True)
+class HybridMeasure:
+    number: str
+    document: str
+    scope: object
+    events: tuple[HybridEvent,...]  # physical order within each staff
+    tuplets: tuple[TupletGroup,...] = ()
+    reference: str = ''
+
+
+@dataclass(frozen=True)
+class HybridPart:
+    id: str
+    name: str
+    clefs: tuple[str,...]
+    fifths: int
+    meter: tuple[int,int]
+    measures: tuple[HybridMeasure,...]
+
+
+def from_slash_candidate(number, scope, rhythm, *, pitches, reference):
+    """Adapt a fully screened slash or mixed measure; pitches independently reviewed."""
+    if (not isinstance(rhythm,SlashRhythmScreen) or rhythm.status not in
+            ('unique-ordinary-slash-candidate','unique-mixed-slash-candidate') or not rhythm.events
+            or not reference.strip()):
+        raise ValueError('unique screened measure and review required')
+    docs={e.document for e in rhythm.events};events=[];used=set();cursor={s:F(0) for s in scope.staffs}
+    for e in rhythm.events:
+        if (e.scope_id!=scope.id or e.page!=scope.page or e.staff not in cursor
+                or e.onset!=cursor[e.staff] or e.duration<=0):
+            raise ValueError('source scope or timeline differs')
+        cursor[e.staff]+=e.duration
+        if e.native is not None:
+            n=e.native
+            if (e.head is not None or e.rest is not None or n.page!=scope.page or n.staff!=e.staff
+                    or n.measure!=scope.measure or n.rhythm.durations!=(e.duration,)
+                    or not n.heads or n.rest_id is not None):
+                raise ValueError('pitched source conflicts with screened event')
+            out=_pitched(n,e.duration,pitches); used.update(n.head_ids)
+        elif e.head is not None:
+            if e.rest is not None or e.direction not in ('up','down') or not e.stem:
+                raise ValueError('invalid slash source')
+            out=HybridEvent(e.staff,(e.head,)+((e.flag,) if e.flag is not None else ()),e.duration,slash=True,stem=e.direction)
+        elif e.rest is not None:
+            out=HybridEvent(e.staff,(e.rest,),e.duration,whole_rest=e.whole_measure_rest)
+        else:raise ValueError('unidentified source event')
+        events.append(out)
+    if len(docs)!=1 or set(pitches)!=used:raise ValueError('one document and exact reviewed pitch coverage required')
+    return HybridMeasure(str(number),docs.pop(),scope,tuple(events),reference=reference)
+
+
+def _pitched(n,duration,pitches):
+    ps=tuple(pitches[h.id] for h in n.heads)
+    if any(p is None or p.alter is None or h.pitch is None or h.accidental_conflict or
+           (p.letter,p.octave)!=(h.pitch.letter,h.pitch.octave) or
+           (h.explicit_accidental is not None and h.pitch.alter!=p.alter)
+           for h,p in zip(n.heads,ps)):
+        raise ValueError('reviewed pitch conflicts with source geometry')
+    ids=n.head_ids+n.rhythm.flag_sources+n.rhythm.dot_sources+tuple(i for h in n.heads for i in h.accidental_sources)
+    return HybridEvent(n.staff,ids,F(duration),ps,tuple(h.explicit_accidental for h in n.heads))
+
+
+def from_pitched_measure(scope,measure,*,document,reference):
+    """Adapt an existing strict reviewed pitched measure, limited to one voice/staff."""
+    validate_part_measure(measure)
+    if (measure.part_id!=scope.part_id or measure.graces or len(measure.voices)!=len(scope.staffs)
+            or {v.staff_numbers for v in measure.voices}!={(i,) for i in range(1,len(scope.staffs)+1)}):
+        raise ValueError('one reviewed voice per physical staff required')
+    events=[]
+    for e in sorted(measure.events,key=lambda e:(e.binding.part_staff,e.onset)):
+        n=e.source
+        if (e.binding.page,e.binding.system,n.measure,e.binding.staff)!=(scope.page,scope.system,scope.measure,scope.staffs[e.binding.part_staff-1]):
+            raise ValueError('physical scope differs from owned pitched measure')
+        if n.heads:out=_pitched(n,e.duration,dict(zip(n.head_ids,e.pitches)))
+        else:out=HybridEvent(n.staff,(n.rest_id,)+n.rhythm.dot_sources,e.duration,whole_rest=n.rhythm.basis=='whole-measure-rest')
+        events.append(out)
+    return HybridMeasure(measure.number,document,scope,tuple(events),reference=reference)
+
+
+def _written(d):
+    choices=[(name,dots) for base,name in TYPES.items() for dots in (0,1) if base*(F(3,2) if dots else 1)==d]
+    if len(choices)!=1:raise ValueError('unsupported written value')
+    return choices[0]
+
+
+def timing_rows(m,capacity):
+    """Validate complete staff timelines, with actual rather than written tuplet time."""
+    cap=F(capacity);groups={};source=set();rows=[]
+    if not m.reference.strip() or not m.document or not m.number or not m.events or not m.scope.staffs:
+        raise ValueError('explicit reviewed complete source measure required')
+    for e in m.events:
+        if (e.staff not in m.scope.staffs or not e.glyphs or any(type(i) is not int or i<1 for i in e.glyphs)
+                or len(set(e.glyphs))!=len(e.glyphs) or source.intersection(e.glyphs)
+                or e.written<=0 or (e.slash and (e.pitches or e.stem not in ('up','down') or e.whole_rest))
+                or (not e.slash and e.stem is not None) or (e.whole_rest and e.pitches)
+                or len(e.pitches)!=len(e.accidentals) or len(e.pitches)>len(e.glyphs)
+                or any(p.letter not in tuple('ABCDEFG') or type(p.alter) is not int or type(p.octave) is not int for p in e.pitches)
+                or any(a not in (None,'sharp','flat','natural','double_sharp','double_flat') for a in e.accidentals)
+                or any(a is not None and {'sharp':1,'flat':-1,'natural':0,'double_sharp':2,'double_flat':-2}[a]!=p.alter for a,p in zip(e.accidentals,e.pitches))
+                or (e.slash and e.written not in (F(1),F(1,2),F(1,4),F(1,8)))):
+            raise ValueError('invalid or reused physical source event')
+        source.update(e.glyphs)
+        if not e.whole_rest:_written(e.written)
+    for t in m.tuplets:
+        local=[e for e in m.events if e.staff==t.staff];ids=[e.glyphs[0] for e in local]
+        if (not t.reference.strip() or type(t.actual) is not int or type(t.normal) is not int
+                or not 2<=t.actual<=9 or not 1<=t.normal<=8 or t.actual==t.normal
+                or len(t.glyphs)!=t.actual or len(set(t.glyphs))!=t.actual or not set(t.glyphs)<=set(ids)
+                or type(t.numeral) is not int or t.numeral<1 or t.numeral in source or type(t.bracket) is not bool):
+            raise ValueError('invalid or unevidenced tuplet group')
+        first=ids.index(t.glyphs[0]);members=local[first:first+t.actual]
+        if (tuple(e.glyphs[0] for e in members)!=t.glyphs or len({e.written for e in members})!=1
+                or any(e.whole_rest or e.glyphs[0] in groups for e in members)):
+            raise ValueError('noncontiguous, mixed-value or overlapping tuplet')
+        source.add(t.numeral)
+        for i,k in enumerate(t.glyphs):groups[k]=(t,i)
+    for staff in m.scope.staffs:
+        es=[e for e in m.events if e.staff==staff];cursor=F(0)
+        if not es:raise ValueError('unrepresented staff')
+        for e in es:
+            g=groups.get(e.glyphs[0]);d=F(e.written)
+            if g:d*=F(g[0].normal,g[0].actual)
+            if e.whole_rest and (len(es)!=1 or d!=cap):raise ValueError('whole rest not sole staff event')
+            rows.append((staff,cursor,d,e,g));cursor+=d
+        if cursor!=cap:raise ValueError('staff capacity not satisfied; no implicit rests or tuplets')
+    return tuple(rows),source
+
+
+def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expected_part_ids,reference):
+    """Combine reviewed complete physical part bars; refuse missing or aliased cells."""
+    parts=tuple(parts);nums=tuple(map(str,measure_numbers));columns=None;source=set();docs=set();physical_staves={}
+    if (not parts or not nums or len(set(nums))!=len(nums) or not reference.strip()
+            or tuple(p.id for p in parts)!=tuple(expected_part_ids) or len({p.id for p in parts})!=len(parts)):
+        raise ValueError('explicit complete part/measure matrix required')
+    root=ET.Element('score-partwise',version='4.0');misc=_sub(_sub(root,'identification'),'miscellaneous')
+    ET.SubElement(misc,'miscellaneous-field',{'name':'recognition-scope'}).text='reviewed bounded notation subset; annotations and slash playback not established'
+    pl=_sub(root,'part-list')
+    for p in parts:_sub(_sub(pl,'score-part',id=p.id),'part-name',p.name)
+    for p in parts:
+        if (not p.id or not p.name or not p.clefs or any(c not in CLEFS for c in p.clefs)
+                or type(p.fifths) is not int or not -7<=p.fifths<=7 or len(p.meter)!=2
+                or any(type(i) is not int or i<=0 for i in p.meter) or tuple(m.number for m in p.measures)!=nums):
+            raise ValueError('missing or unsupported part context')
+        cap=F(4*p.meter[0],p.meter[1]);part=_sub(root,'part',id=p.id);locs=[]
+        for j,m in enumerate(p.measures):
+            s=m.scope;loc=(s.page,s.system,s.measure);locs.append(loc);docs.add(m.document)
+            if (len(docs)!=1 or s.part_id!=p.id or len(s.staffs)!=len(p.clefs) or len(set(s.staffs))!=len(s.staffs)
+                    or s.page<1 or min(s.system,s.measure)<0):raise ValueError('invalid physical part scope')
+            for i,staff in enumerate(s.staffs,1):
+                b=[b for b in ownership.bindings if (b.page,b.system,b.staff)==(s.page,s.system,staff)]
+                if len(b)!=1 or (b[0].part_id,b[0].part_staff)!=(p.id,i):raise ValueError('foreign or missing staff ownership')
+                key=(s.page,staff)
+                if physical_staves.setdefault(key,(s.system,p.id,i))!=(s.system,p.id,i):raise ValueError('physical staff alias')
+            rows,ids=timing_rows(m,cap);keys={(m.document,s.page,k) for k in ids}
+            if source&keys:raise ValueError('physical glyph reused across bars or parts')
+            source.update(keys);div=lcm(cap.denominator,*(r[2].denominator for r in rows))
+            bar=_sub(part,'measure',number=m.number);a=_sub(bar,'attributes');_sub(a,'divisions',div)
+            if j==0:
+                _sub(_sub(a,'key'),'fifths',p.fifths);t=_sub(a,'time');_sub(t,'beats',p.meter[0]);_sub(t,'beat-type',p.meter[1]);_sub(a,'staves',len(p.clefs))
+                for i,c in enumerate(p.clefs,1):
+                    cl=_sub(a,'clef',number=str(i));sign,line=CLEFS[c];_sub(cl,'sign',sign);_sub(cl,'line',line)
+            previous=None
+            for staff,onset,d,e,g in rows:
+                i=s.staffs.index(staff)+1
+                if previous is not None and staff!=previous:_sub(_sub(bar,'backup'),'duration',int(cap*div))
+                previous=staff
+                for k,pitch in enumerate(e.pitches or (None,)):
+                    n=_sub(bar,'note',**({'dynamics':'0'} if e.slash else {}))
+                    if k:_sub(n,'chord')
+                    if e.slash:
+                        display=staff_pitch(p.clefs[i-1],4);u=_sub(n,'unpitched');_sub(u,'display-step',display.letter);_sub(u,'display-octave',display.octave)
+                    elif pitch is not None:
+                        q=_sub(n,'pitch');_sub(q,'step',pitch.letter)
+                        if pitch.alter:_sub(q,'alter',pitch.alter)
+                        _sub(q,'octave',pitch.octave)
+                    else:_sub(n,'rest',**({'measure':'yes'} if e.whole_rest else {}))
+                    _sub(n,'duration',int(d*div));_sub(n,'voice',i)
+                    if not e.whole_rest:
+                        typ,dots=_written(e.written);_sub(n,'type',typ)
+                        for _ in range(dots):_sub(n,'dot')
+                    if pitch is not None and e.accidentals[k]:_sub(n,'accidental',{'double_sharp':'double-sharp','double_flat':'flat-flat'}.get(e.accidentals[k],e.accidentals[k]))
+                    if g:
+                        t,index=g;q=_sub(n,'time-modification');_sub(q,'actual-notes',t.actual);_sub(q,'normal-notes',t.normal)
+                    if e.slash:_sub(n,'stem',e.stem);_sub(n,'notehead','slash',filled='yes')
+                    _sub(n,'staff',i)
+                    if g and not k and index in (0,t.actual-1):
+                        _sub(_sub(n,'notations'),'tuplet',type='start' if index==0 else 'stop',number='1',**({'bracket':'yes' if t.bracket else 'no'} if index==0 else {}))
+        if any(a>=b for a,b in zip(locs,locs[1:])) or (columns is not None and columns!=locs):raise ValueError('unaligned or repeated physical bars')
+        columns=locs
+    xml=ET.tostring(root,encoding='utf-8',xml_declaration=True)
+    verify_hybrid_xml(xml,parts);return xml
+
+
+def verify_hybrid_xml(xml,parts):
+    """Independent XML cursor and notation replay; not a renderer or schema check."""
+    root=ET.fromstring(xml);parts=tuple(parts);actual=root.findall('part')
+    if (root.tag!='score-partwise' or root.findall('.//midi-instrument') or root.findall('.//instrument')
+            or [q.get('id') for q in actual]!=[p.id for p in parts]
+            or [(q.get('id'),q.findtext('part-name')) for q in root.findall('part-list/score-part')]!=[(p.id,p.name) for p in parts]):
+        raise ValueError('serialized part matrix differs')
+    types={k:F(4,2**i) for i,k in enumerate(('whole','half','quarter','eighth','16th','32nd'))}
+    for p,part in zip(parts,actual):
+        cap=F(4*p.meter[0],p.meter[1]);bars=part.findall('measure')
+        if [b.get('number') for b in bars]!=[m.number for m in p.measures]:raise ValueError('serialized bar matrix differs')
+        for j,(bar,m) in enumerate(zip(bars,p.measures)):
+            a=bar.find('attributes');div=int(a.findtext('divisions','0'))
+            if div<=0 or len(bar.findall('attributes'))!=1:raise ValueError('invalid serialized context')
+            if j==0:
+                if (a.findtext('key/fifths')!=str(p.fifths) or a.findtext('time/beats')!=str(p.meter[0])
+                        or a.findtext('time/beat-type')!=str(p.meter[1]) or a.findtext('staves')!=str(len(p.clefs))
+                        or [(q.get('number'),q.findtext('sign'),q.findtext('line')) for q in a.findall('clef')]
+                        !=[(str(i),CLEFS[c][0],str(CLEFS[c][1])) for i,c in enumerate(p.clefs,1)]):raise ValueError('serialized musical context differs')
+            elif any(q.tag!='divisions' for q in a):raise ValueError('unexpected context change')
+            rows=[];cursor=F(0);staff=1;anchor=None
+            for child in list(bar)[1:]:
+                if child.tag=='backup':
+                    if cursor!=cap or F(int(child.findtext('duration')),div)!=cap:raise ValueError('invalid backup')
+                    cursor=F(0);staff+=1;anchor=None;continue
+                if child.tag!='note' or staff>len(p.clefs) or child.findtext('staff')!=str(staff) or child.findtext('voice')!=str(staff):raise ValueError('serialized staff scope differs')
+                n=child
+                if any(c.tag not in ('chord','pitch','rest','unpitched','duration','voice','type','dot','accidental','time-modification','stem','notehead','staff','notations') for c in n):raise ValueError('unsupported serialized note child')
+                if any(c.tag!='tuplet' for q in n.findall('notations') for c in q) or len(n.findall('notations/tuplet'))>1:raise ValueError('unsupported serialized notation')
+                d=F(int(n.findtext('duration')),div);chord=n.find('chord') is not None
+                if d<=0:raise ValueError('nonpositive serialized duration')
+                pitch=n.find('pitch');rest=n.find('rest');slash=n.find('unpitched');head=n.find('notehead');stem=n.findtext('stem')
+                if sum(q is not None for q in (pitch,rest,slash))!=1:raise ValueError('one explicit event type required')
+                whole=rest is not None and rest.get('measure')=='yes';ratio=n.find('time-modification');tuplet=n.find('notations/tuplet');dots=len(n.findall('dot'))
+                if whole:
+                    if n.find('type') is not None or dots or ratio is not None:raise ValueError('invalid whole rest')
+                    written=d
+                else:
+                    if n.findtext('type') not in types or dots not in (0,1):raise ValueError('unsupported written rhythm')
+                    written=types[n.findtext('type')]*(F(3,2) if dots else 1)
+                if ratio is not None and [c.tag for c in ratio]!=['actual-notes','normal-notes']:raise ValueError('unexpected time-modification context')
+                r=None if ratio is None else (int(ratio.findtext('actual-notes')),int(ratio.findtext('normal-notes')))
+                if (r and (min(r)<=0 or d!=written*F(r[1],r[0]))) or (not r and d!=written):raise ValueError('serialized tuplet timing differs')
+                mark=None if tuplet is None else (tuplet.get('type'),tuplet.get('bracket'),tuplet.get('number'))
+                ps=None if pitch is None else (pitch.findtext('step'),int(pitch.findtext('alter','0')),int(pitch.findtext('octave')),n.findtext('accidental'))
+                if slash is not None:
+                    display=staff_pitch(p.clefs[staff-1],4)
+                    if (head is None or head.text!='slash' or head.get('filled')!='yes' or stem not in ('up','down') or n.get('dynamics')!='0'
+                            or slash.findtext('display-step')!=display.letter or slash.findtext('display-octave')!=str(display.octave)):
+                        raise ValueError('serialized slash semantics differs')
+                elif head is not None or stem is not None or n.get('dynamics') is not None:raise ValueError('unintended slash semantics')
+                if chord:
+                    if anchor is None or ps is None or mark is not None or anchor[2:8]!=(d,written,False,None,False,r):raise ValueError('invalid chord membership')
+                    rows.append((staff,anchor[1],d,written,False,None,False,r,None,ps))
+                else:
+                    anchor=(staff,cursor,d,written,slash is not None,stem,whole,r,mark,ps);rows.append(anchor);cursor+=d
+                if cursor>cap:raise ValueError('voice exceeds capacity')
+            if staff!=len(p.clefs) or cursor!=cap:raise ValueError('incomplete serialized timeline')
+            expected=[]
+            for i,t,d,e,g in timing_rows(m,cap)[0]:
+                staff=m.scope.staffs.index(i)+1;r=None if g is None else (g[0].actual,g[0].normal)
+                for k,ps in enumerate(e.pitches or (None,)):
+                    mark=None
+                    if g and not k:
+                        group,index=g
+                        if index==0:mark=('start','yes' if group.bracket else 'no','1')
+                        elif index==group.actual-1:mark=('stop',None,'1')
+                    pitch=None if ps is None else (ps.letter,ps.alter,ps.octave,{'double_sharp':'double-sharp','double_flat':'flat-flat'}.get(e.accidentals[k],e.accidentals[k]))
+                    expected.append((staff,t,d,e.written,e.slash,e.stem,e.whole_rest,r,mark,pitch))
+            if rows!=expected:raise ValueError('serialized hybrid notation differs from reviewed source events')
+
+
+def hybrid_mxl_bytes(parts,ownership,**kwargs):
+    """Use the verified MusicXML payload and existing MXL container contract."""
+    from io import BytesIO
+    import zipfile
+    xml=hybrid_musicxml_bytes(parts,ownership,**kwargs)
+    container=b'<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/></rootfiles></container>'
+    buf=BytesIO()
+    with zipfile.ZipFile(buf,'w') as z:
+        z.writestr('mimetype','application/vnd.recordare.musicxml',compress_type=zipfile.ZIP_STORED)
+        z.writestr('META-INF/container.xml',container,compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr('score.musicxml',xml,compress_type=zipfile.ZIP_DEFLATED)
+    data=buf.getvalue();verify_native_mxl(data,xml);return data
+
+
+def propose_tuplet_group(events,positions,*,staff,numeral,numeral_x,actual,normal,spacing,supports,reference):
+    """Find one positive bracket/beam-supported run near a reviewed numeral.
+
+    ``positions`` maps primary event glyphs to page x coordinates. Each support
+    is (ordered glyph IDs, bracket-visible); its membership must already be
+    obtained from source geometry, not from duration fitting. The numeral's
+    identity and normal count are independently reviewed. A missing, conflicting
+    or off-center support abstains. No meter input is used.
+    """
+    from math import isfinite
+    if (not reference.strip() or not isfinite(numeral_x) or not isfinite(spacing) or spacing<=0
+            or type(actual) is not int or type(normal) is not int or not 2<=actual<=9
+            or not 1<=normal<=8 or actual==normal or type(numeral) is not int or numeral<1):
+        raise ValueError('explicit positive numeral and ratio evidence required')
+    events=tuple(events);local=[e for e in events if e.staff==staff];ids=[e.glyphs[0] for e in local]
+    if (len(set(ids))!=len(ids) or set(ids)-set(positions) or any(not isfinite(positions[k]) for k in ids)
+            or any(positions[a]>=positions[b] for a,b in zip(ids,ids[1:])) or any(numeral in e.glyphs for e in events)):
+        raise ValueError('ordered exclusive physical event evidence required')
+    candidates=set()
+    for support,bracket in supports:
+        support=tuple(support)
+        if len(support)!=actual or not set(support)<=set(ids) or type(bracket) is not bool:continue
+        i=ids.index(support[0]);segment=local[i:i+actual]
+        if tuple(ids[i:i+actual])!=support or len({e.written for e in segment})!=1 or any(e.whole_rest for e in segment):continue
+        midpoint=(positions[support[0]]+positions[support[-1]])/2
+        if abs(numeral_x-midpoint)<=.75*spacing:candidates.add((support,bracket))
+    if len(candidates)!=1:return None
+    run,bracket=candidates.pop()
+    return TupletGroup(staff,run,numeral,actual,normal,reference,bracket)

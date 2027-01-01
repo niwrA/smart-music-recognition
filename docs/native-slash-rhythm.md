@@ -44,7 +44,8 @@ XML cursor reader checks the projection against the candidate events.
 
 The existing strict pitched exporter and its independent guard remain
 unchanged. This is not a complete score converter or guaranteed silent
-playback. Dots, beams, tuplets, ambiguous attachments, mixed pitched
-notation, multiple voices per staff and unsupported slash families require
-further work. Private scores, reference files and transcriptions are not
+playback. Slash dots and beams, ambiguous attachments, multiple voices per staff and
+unsupported slash families require further work. The separate [hybrid reader
+and reviewed projection](native-hybrid.md) can accommodate ordinary pitched
+notes alongside slashes, with explicitly reviewed tuplet notation. Private scores, reference files and transcriptions are not
 included in this repository.

@@ -62,3 +62,16 @@ class PitchScreenTests(unittest.TestCase):
         poly=replace(poly,candidates=((replace(path,events=(path.events[0],replace(path.events[1],event=e2))),),))
         r=screen_native_polyphonic_pitch(self.scope,self.replay((self.mark,m2)),poly,(self.mark,m2),(self.fence,),reference='fixture')
         self.assertEqual(r.status,'unresolved-simultaneous-pitch-slots')
+
+    def test_mixed_slash_does_not_change_pitch_state(self):
+        from smart_music_recognition.native_slash_rhythm import SlashDuration,SlashRhythmScreen
+        scope=replace(self.scope,staffs=(0,1));slash=gm(2,'notehead.slash',(20,46,32,54))
+        doc=self.fence.document
+        rows=(SlashDuration(None,None,F(0),F(1),None,doc,2,scope.id,staff=0,native=self.event),
+              SlashDuration(2,'stem2',F(0),F(1),None,doc,2,scope.id,staff=1,direction='up'))
+        r=SlashRhythmScreen('unique-mixed-slash-candidate',rows,'fixture')
+        marks=(self.mark,slash)
+        q=screen_native_mixed_pitch(scope,self.replay(marks),r,marks,(self.fence,),reference='fixture')
+        self.assertTrue(q.unique);self.assertEqual(q.pitches[0].pitch,Pitch('B',4,-1))
+        self.assertEqual(screen_native_mixed_pitch(scope,self.replay(marks),r,marks,(),reference='fixture').status,'unresolved-key')
+        self.assertEqual(screen_native_mixed_pitch(scope,self.replay(marks),replace(r,events=rows[:1]),marks,(self.fence,),reference='fixture').status,'unresolved-rhythm')

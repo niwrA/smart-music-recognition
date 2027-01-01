@@ -133,3 +133,44 @@ class SlashRhythmTests(unittest.TestCase):
         self.assertEqual(screen_slash_rhythm(**a).status,'rhythmic-source-excluded')
 
 if __name__=='__main__': unittest.main()
+
+class MixedRhythmTests(unittest.TestCase):
+    def test_pitched_source_between_slashes(self):
+        from smart_music_recognition.native_events import NativeEvent,NativeHead,WrittenRhythm,NativeEventRead
+        from smart_music_recognition.pitch_context import Pitch
+        from smart_music_recognition.native_hybrid import from_slash_candidate,timing_rows
+        a=fixture();m=N(operation_id=7,page=2,preferred='notehead.filled',status='preferred',alternatives=(),
+                        occurrence=N(key=N(document='synthetic')),box=(38,25,48,35))
+        a['matches'].append(m);r=a['replay'];ops=(N(id='mixedhead',members=('glyph:7',)),N(id='mixedstem',members=('paint:7',)))
+        r.inventory+=ops;r.accounted+=tuple(o.id for o in ops);r.accounted_rules+=('c',)
+        a['rules'].append(N(source='c',x0=48,x1=48,y0=15,y1=35));a['rule_members']['c']='paint:7';a['capacity']=F(5,2)
+        e=NativeEvent(2,0,1,43,(NativeHead(7,4,Pitch('B',4,0),None,(),False),),'c','up',
+                      WrittenRhythm((F(1),),(0,),'fixture',(),(),(),(),()))
+        a['pitched_read']=NativeEventRead(2,(e,),(),(),())
+        r.audit.reference='synthetic complete mask candidate'
+        v=screen_slash_rhythm(**a)
+        self.assertEqual(v.status,'unique-mixed-slash-candidate')
+        self.assertEqual([x.onset for x in v.events],[F(0),F(1,2),F(3,2)])
+        self.assertEqual(v.events[1].native.head_ids,e.head_ids)
+        self.assertEqual(len(timing_rows(from_slash_candidate('1',a['scope'],v,pitches={7:Pitch('B',4,0)},reference='fixture'),F(5,2))[0]),3)
+        a['pitched_read']=NativeEventRead(2,(e,), (7,),(),())
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-pitched-membership')
+
+    def test_complete_pitched_beam_group(self):
+        from smart_music_recognition.native_events import NativeEvent,NativeHead,WrittenRhythm,NativeEventRead
+        from smart_music_recognition.pitch_context import Pitch
+        from dataclasses import replace
+        a=fixture();r=a['replay'];r.audit.reference='fixture';r.accounted_rules+=('c','d')
+        events=[]
+        for i,x,stem in ((7,35,'c'),(8,45,'d')):
+            h=N(operation_id=i,page=2,preferred='notehead.filled',status='preferred',alternatives=(),occurrence=N(key=N(document='synthetic')),box=(x-2,25,x+2,35))
+            a['matches'].append(h);a['rules'].append(N(source=stem,x0=x,x1=x,y0=15,y1=35));a['rule_members'][stem]=f'paint:{i}'
+            ops=(N(id=f'h{i}',members=(f'glyph:{i}',)),N(id=f's{i}',members=(f'paint:{i}',)))
+            r.inventory+=ops;r.accounted+=tuple(o.id for o in ops)
+            events.append(NativeEvent(2,0,1,x,(NativeHead(i,4,Pitch('B',4,0),None,(),False),),stem,'up',
+                          WrittenRhythm((F(1,2),),(0,),'beam-lower-bound',(),(9,),(),(),(),((9,('c','d')),))))
+        op=N(id='beam',members=('paint:9',));r.inventory+=(op,);r.accounted+=(op.id,)
+        a['pitched_read']=NativeEventRead(2,tuple(events),(),(),());a['capacity']=F(5,2)
+        self.assertEqual(screen_slash_rhythm(**a).status,'unique-mixed-slash-candidate')
+        a['pitched_read']=replace(a['pitched_read'],events=(events[0],))
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-mixed-beam')

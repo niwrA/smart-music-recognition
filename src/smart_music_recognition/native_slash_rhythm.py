@@ -26,6 +26,7 @@ class SlashDuration:
     staff: int | None = None
     whole_measure_rest: bool = False
     direction: str | None = None
+    native: object | None = None  # pitched NativeEvent; never synthesized from a slash
 
 
 @dataclass(frozen=True)
@@ -37,7 +38,7 @@ class SlashRhythmScreen:
 
 def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
                         spacing, capacity, rule_members, filled_slash_ids,
-                        nonrhythmic_members=(), annotation_labels=(), rest_read=None, reference):
+                        nonrhythmic_members=(), annotation_labels=(), rest_read=None, pitched_read=None, reference):
     """Test an ordinary, undotted slash/rest measure, one voice per staff.
 
     ``reads`` are native rhythmic slash placements. ``rule_members`` are
@@ -46,8 +47,9 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
     Other glyph members must have an independently reviewed nonrhythmic role;
     unknown glyph identities and all rhythmic alternatives block that role.
     The entire region must be replayed, not only the slash head boxes.
-    Ordinary positively placed rests are allowed. No beams, dots, tuplets,
-    mixed pitched notation or playback.
+    Ordinary positively placed rests are allowed. Optional pitched_read
+    permits positively owned unambiguous ordinary pitched events. No slash
+    beams, slash dots, tuplets, or playback.
     """
     cap = Fraction(capacity)
     if (cap <= 0 or not isfinite(spacing) or spacing <= 0 or not reference.strip()
@@ -128,7 +130,72 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
                 or p.stem in scope.structural_rules):
             return no('unresolved-stem-membership')
         claims.add(atom); placed.append((p,m,stem))
-    flags = {k:m for k,m in glyphs.items() if k in members and m.preferred in FLAGS}
+    pitched=[]; beam_atoms=set()
+    if pitched_read is not None:
+        from .native_events import apply_native_rhythm_coverage
+        from .native_pdf_inventory import replay_event_rhythm_coverage
+        from .vector_notes import HEADS
+        if pitched_read.page!=scope.page:
+            raise ValueError('same-page pitched event read required')
+        for e in pitched_read.events:
+            ids={f'glyph:{i}' for i in e.head_ids}
+            if not ids & members:continue
+            if (not ids or not ids<=members or e.staff not in scope.staffs or e.measure!=scope.measure
+                    or e.page!=scope.page or not isfinite(e.x) or not scope.region[0]<e.x<scope.region[2]
+                    or e.rest_id is not None or any(k not in glyphs or glyphs[k].preferred not in HEADS for k in ids)
+                    or e.rhythm.conflicts or any(h.accidental_conflict for h in e.heads)):
+                return no('unresolved-pitched-membership')
+            flags0={f'glyph:{i}' for i in e.rhythm.flag_sources}
+            dots={f'glyph:{i}' for i in e.rhythm.dot_sources}
+            acc={f'glyph:{i}' for h in e.heads for i in h.accidental_sources}
+            if (not (flags0|dots|acc)<=members or any(k not in glyphs or glyphs[k].preferred not in FLAGS for k in flags0)
+                    or any(k not in glyphs or glyphs[k].preferred!=DOT for k in dots)
+                    or any(k not in glyphs or not glyphs[k].preferred.startswith('accidental.') for k in acc)):
+                return no('unresolved-pitched-membership')
+            if set(e.head_ids)&set(pitched_read.unresolved_heads) or (set(e.rhythm.flag_sources+e.rhythm.dot_sources)|{i for h in e.heads for i in h.accidental_sources})&set(pitched_read.unresolved_relations):
+                return no('unresolved-pitched-membership')
+            # Pitched beams can share their paint only within complete groups.
+            beams={f'paint:{i}' for i in e.rhythm.primary_beams+e.rhythm.secondary_beams}
+            if (not beams<=members or beams&claims or beams&excluded
+                    or set(e.rhythm.primary_beams+e.rhythm.secondary_beams)&set(pitched_read.unresolved_beams)
+                    or e.rhythm.secondary_beams and not e.rhythm.primary_beams):
+                return no('unresolved-mixed-beam')
+            beam_atoms.update(beams)
+            atoms=ids|flags0|dots|acc
+            if e.stem is not None:
+                atom=rule_members.get(e.stem)
+                if (e.stem not in by_rule or atom not in members or not atom.startswith('paint:')
+                        or e.stem not in replay.accounted_rules or e.stem in scope.structural_rules):
+                    return no('unresolved-pitched-stem')
+                atoms.add(atom)
+            if atoms&claims or (atoms-acc)&excluded:
+                return no('competing-pitched-membership')
+            try:
+                e=apply_native_rhythm_coverage(e,replay_event_rhythm_coverage(e,replay,document=replay.document,
+                        scope_reference=reference+' / full mixed region'))
+            except ValueError:
+                return no('unresolved-pitched-membership')
+            if len(e.rhythm.durations)!=1:return no('unresolved-pitched-duration')
+            excluded.difference_update(acc);claims.update(atoms);pitched.append(e)
+        primary={};secondary={}
+        for e in pitched:
+            for b in e.rhythm.primary_beams:
+                expected=dict(e.rhythm.primary_members).get(b)
+                if not expected:return no('unresolved-mixed-beam')
+                primary.setdefault(b,[]).append((e,expected))
+            for b in e.rhythm.secondary_beams:secondary.setdefault(b,[]).append(e)
+        for b,entries in primary.items():
+            es=sorted((e for e,_ in entries),key=lambda e:e.x);expected=entries[0][1]
+            if (len(es)<2 or any(q!=expected for _,q in entries) or tuple(e.stem for e in es)!=expected
+                    or len({e.staff for e in es})!=1 or any(es[0].x<q.x<es[-1].x and q.staff==es[0].staff and q not in es for q in pitched)
+                    or any(p.staff==es[0].staff and es[0].x<p.x<es[-1].x for p,_,_ in placed)):
+                return no('unresolved-mixed-beam')
+        for b,es in secondary.items():
+            if not set.intersection(*(set(e.rhythm.primary_beams) for e in es)):
+                return no('unresolved-mixed-beam')
+        if beam_atoms&claims:return no('competing-pitched-membership')
+        claims.update(beam_atoms)
+    flags = {k:m for k,m in glyphs.items() if k in members and k not in claims and m.preferred in FLAGS}
     assigned = {}
     for key,m in flags.items():
         if m.box is None:
@@ -165,6 +232,7 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
                 if (e is not None or p.reason!='unresolved-whole-or-multimeasure-rest'
                         or p.mark.box is None
                         or any(q.staff==staff for q,_,_ in placed)
+                        or any(e.staff==staff for e in pitched)
                         or sum(q.candidates[0][0]==staff for q in placements if len(q.candidates)==1)!=1):
                     return no('unresolved-rest-membership')
                 x=p.mark.box[0]
@@ -182,6 +250,10 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
                     return no('unresolved-rest-membership')
                 rests.append((staff,e.x,e.rest_id,RESTS[e.rest_symbol],False))
             claims.add(key)
+    for entries in primary.values() if pitched_read is not None else ():
+        es=[e for e,_ in entries];left=min(e.x for e in es);right=max(e.x for e in es)
+        if any(staff==es[0].staff and left<x<right for staff,x,_,_,_ in rests):
+            return no('unresolved-mixed-beam')
     for rule in scope.structural_rules:
         atom=rule_members.get(rule)
         if atom in members and rule in replay.accounted_rules:
@@ -194,13 +266,18 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
     for staff in scope.staffs:
         rows=[(p.x,p,m) for p,m,_ in placed if p.staff==staff]
         rows.extend((x,(rid,d,whole),None) for i,x,rid,d,whole in rests if i==staff)
+        rows.extend((e.x,e,None) for e in pitched if e.staff==staff)
         rows.sort(key=lambda q:q[0])
         if not rows:return no('unresolved-staff-membership')
         if any(b[0]<=a[0] for a,b in zip(rows,rows[1:])):
             return no('ambiguous-order')
         cursor=Fraction(0)
         for x,p,m in rows:
-            if m is None:
+            if m is None and hasattr(p,"heads"):
+                d=p.rhythm.durations[0]
+                events.append(SlashDuration(None,None,cursor,d,None,replay.document,scope.page,scope.id,staff=staff,native=p))
+                points.append((staff,cursor,x))
+            elif m is None:
                 rid,d,whole=p
                 events.append(SlashDuration(None,None,cursor,d,None,replay.document,scope.page,scope.id,rid,staff,whole))
             else:
@@ -217,4 +294,4 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
             if i==k:continue
             if (t==u and abs(x-y)>1.2*spacing) or (t<u and x-y>.35*spacing) or (t>u and y-x>.35*spacing):
                 return no('unresolved-parallel-onset-geometry')
-    return SlashRhythmScreen('unique-ordinary-slash-candidate',tuple(events),reference)
+    return SlashRhythmScreen('unique-mixed-slash-candidate' if pitched else 'unique-ordinary-slash-candidate',tuple(events),reference)

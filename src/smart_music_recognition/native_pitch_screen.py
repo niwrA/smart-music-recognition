@@ -28,7 +28,7 @@ def _screen_pitch_rows(scope,replay,rows,matches,fences,*,reference,owned_overla
                                     matches,fences,reference=reference,owned_overlaps=owned_overlaps)
 
 
-def _screen_pitch_event_rows(scope,replay,rows,matches,fences,*,reference,owned_overlaps=None):
+def _screen_pitch_event_rows(scope,replay,rows,matches,fences,*,reference,owned_overlaps=None,allow_empty_staff=False):
     """Common source inventory check, with caller-established pitch order."""
     matches=tuple(matches);fences=tuple(fences)
     if (not reference.strip() or not _matching_region(scope,replay)
@@ -40,7 +40,7 @@ def _screen_pitch_event_rows(scope,replay,rows,matches,fences,*,reference,owned_
         return out('unresolved-visual')
     if set(i for i,_ in rows)!=set(scope.staffs) or len(rows)!=len(scope.staffs):
         raise ValueError('rhythm belongs to different measure')
-    if any(not es or any((e.page,e.staff,e.measure)!=(scope.page,i,scope.measure)
+    if any((not es and not allow_empty_staff) or any((e.page,e.staff,e.measure)!=(scope.page,i,scope.measure)
               for e in es) for i,es in rows):
         return out('unresolved-rhythm')
     events=tuple(e for _,es in rows for e in es)
@@ -127,3 +127,18 @@ def screen_native_polyphonic_pitch(scope,replay,polyphony,matches,fences,*,refer
             return PitchScreen('unresolved-pitch-order',(),reference)
         rows.append((staff.staff,tuple(contexts)))
     return _screen_pitch_event_rows(scope,replay,tuple(rows),matches,fences,reference=reference,owned_overlaps=owned_overlaps)
+
+
+def screen_native_mixed_pitch(scope,replay,rhythm,matches,fences,*,reference,owned_overlaps=None):
+    """Use only positive pitched sources; slashes cannot alter accidental state."""
+    from .native_slash_rhythm import SlashRhythmScreen
+    if (not isinstance(rhythm,SlashRhythmScreen) or rhythm.status!='unique-mixed-slash-candidate'
+            or not rhythm.events or {e.staff for e in rhythm.events}!=set(scope.staffs)
+            or any((e.page,e.scope_id,e.document)!=(scope.page,scope.id,replay.document) for e in rhythm.events)):
+        return PitchScreen('unresolved-rhythm',(),reference)
+    rows=tuple((staff,tuple(e.native for e in sorted(rhythm.events,key=lambda e:e.onset)
+                            if e.staff==staff and e.native is not None)) for staff in scope.staffs)
+    if not any(es for _,es in rows) or any(any(a.x>=b.x for a,b in zip(es,es[1:])) for _,es in rows):
+        return PitchScreen('unresolved-pitch-order',(),reference)
+    return _screen_pitch_event_rows(scope,replay,rows,matches,fences,reference=reference,
+                                    owned_overlaps=owned_overlaps,allow_empty_staff=True)
