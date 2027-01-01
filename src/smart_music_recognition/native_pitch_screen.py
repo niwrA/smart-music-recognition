@@ -108,8 +108,13 @@ def screen_native_polyphonic_pitch(scope,replay,polyphony,matches,fences,*,refer
     from .native_polyphonic_screen import PolyphonicScreen
     if not isinstance(polyphony,PolyphonicScreen) or not polyphony.unique:
         return PitchScreen('unresolved-rhythm',(),reference)
+    return _screen_voice_pitch(scope,replay,polyphony.staffs,matches,fences,
+                               reference=reference,owned_overlaps=owned_overlaps)
+
+
+def _screen_voice_pitch(scope,replay,staffs,matches,fences,*,reference,owned_overlaps=None):
     rows=[]
-    for staff in polyphony.staffs:
+    for staff in staffs:
         by={}
         for r in staff.events:
             by.setdefault(r.onset,[]).append(r.event)
@@ -152,3 +157,12 @@ def screen_native_tuplet_pitch(scope,replay,rhythm,matches,fences,*,reference,ow
         return PitchScreen('unresolved-rhythm',(),reference)
     return _screen_pitch_event_rows(scope,replay,tuple((r.staff,r.events) for r in rhythm.staffs),
                                    matches,fences,reference=reference,owned_overlaps=owned_overlaps)
+
+def screen_native_polyphonic_tuplet_pitch(scope,replay,rhythm,matches,fences,*,reference,owned_overlaps=None):
+    """Independent accidental inventory and onset-ordered pitch for tuplets."""
+    from .native_tuplet_voices import TupletPolyphonicScreen
+    if (not isinstance(rhythm,TupletPolyphonicScreen) or not rhythm.unique or len(rhythm.candidates)!=1
+            or (rhythm.scope_id,rhythm.document)!=(scope.id,replay.document)):
+        return PitchScreen('unresolved-rhythm',(),reference)
+    return _screen_voice_pitch(scope,replay,tuple(r.timeline for r in rhythm.candidates[0]),matches,fences,
+                               reference=reference,owned_overlaps=owned_overlaps)

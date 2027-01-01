@@ -1,10 +1,10 @@
-"""Reviewed one-voice-per-staff bridge for pitched, slash and tuplet notation.
+"""Reviewed bounded voice-per-staff bridge for pitched, slash and tuplet notation.
 
 This is a bounded export contract, not an automatic tuplet recognition claim.
 All rows retain physical glyph IDs and staff bindings. The caller must attest
 complete source coverage and review pitch/tuplet interpretation independently.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction as F
 from math import lcm
 import xml.etree.ElementTree as ET
@@ -25,13 +25,14 @@ class HybridEvent:
     slash: bool = False
     stem: str | None = None
     whole_rest: bool = False
+    voice: int = 1  # staff-local, one or two independently complete voices
 
 
 @dataclass(frozen=True)
 class TupletGroup:
     """Explicit reviewed numeral/ratio and consecutive event membership.
 
-    Supports nonnested groups of a single staff; unequal written values
+    Supports nonnested groups of a single staff voice; unequal written values
     require an explicitly reviewed subdivision unit. A meter mismatch never creates a group.
     """
     staff: int
@@ -49,7 +50,7 @@ class HybridMeasure:
     number: str
     document: str
     scope: object
-    events: tuple[HybridEvent,...]  # physical order within each staff
+    events: tuple[HybridEvent,...]  # physical order within each staff voice
     tuplets: tuple[TupletGroup,...] = ()
     reference: str = ''
 
@@ -130,12 +131,12 @@ def _written(d):
 
 
 def timing_rows(m,capacity):
-    """Validate complete staff timelines, with actual rather than written tuplet time."""
+    """Validate complete staff-voice timelines, with actual rather than written tuplet time."""
     cap=F(capacity);groups={};source=set();rows=[]
     if not m.reference.strip() or not m.document or not m.number or not m.events or not m.scope.staffs:
         raise ValueError('explicit reviewed complete source measure required')
     for e in m.events:
-        if (e.staff not in m.scope.staffs or not e.glyphs or any(type(i) is not int or i<1 for i in e.glyphs)
+        if (e.staff not in m.scope.staffs or type(e.voice) is not int or e.voice not in (1,2) or not e.glyphs or any(type(i) is not int or i<1 for i in e.glyphs)
                 or len(set(e.glyphs))!=len(e.glyphs) or source.intersection(e.glyphs)
                 or e.written<=0 or (e.slash and (e.pitches or e.stem not in ('up','down') or e.whole_rest))
                 or (not e.slash and e.stem is not None) or (e.whole_rest and e.pitches)
@@ -148,7 +149,11 @@ def timing_rows(m,capacity):
         source.update(e.glyphs)
         if not e.whole_rest:_written(e.written)
     for t in m.tuplets:
-        local=[e for e in m.events if e.staff==t.staff];ids=[e.glyphs[0] for e in local]
+        local=[e for e in m.events if e.staff==t.staff]
+        anchors=[e for e in local if e.glyphs[0] in t.glyphs]
+        voices={e.voice for e in anchors}
+        if len(voices)!=1:raise ValueError('tuplet must belong to one physical staff voice')
+        local=[e for e in local if e.voice in voices];ids=[e.glyphs[0] for e in local]
         if (not t.reference.strip() or type(t.actual) is not int or type(t.normal) is not int
                 or not 2<=t.actual<=9 or not 1<=t.normal<=8 or t.actual==t.normal
                 or not 2<=len(t.glyphs)<=18 or len(set(t.glyphs))!=len(t.glyphs) or not set(t.glyphs)<=set(ids)
@@ -166,14 +171,19 @@ def timing_rows(m,capacity):
         source.add(t.numeral)
         for i,k in enumerate(t.glyphs):groups[k]=(t,i)
     for staff in m.scope.staffs:
-        es=[e for e in m.events if e.staff==staff];cursor=F(0)
-        if not es:raise ValueError('unrepresented staff')
-        for e in es:
-            g=groups.get(e.glyphs[0]);d=F(e.written)
-            if g:d*=F(g[0].normal,g[0].actual)
-            if e.whole_rest and (len(es)!=1 or d!=cap):raise ValueError('whole rest not sole staff event')
-            rows.append((staff,cursor,d,e,g));cursor+=d
-        if cursor!=cap:raise ValueError('staff capacity not satisfied; no implicit rests or tuplets')
+        es=[e for e in m.events if e.staff==staff]
+        voices=sorted({e.voice for e in es})
+        if voices not in ([1],[1,2]):raise ValueError('unrepresented or noncanonical staff voices')
+        if any(e.whole_rest for e in es) and len(es)!=1:
+            raise ValueError('whole rest not sole staff event')
+        for voice in voices:
+            cursor=F(0)
+            for e in (e for e in es if e.voice==voice):
+                g=groups.get(e.glyphs[0]);d=F(e.written)
+                if g:d*=F(g[0].normal,g[0].actual)
+                if e.whole_rest and d!=cap:raise ValueError('whole rest not sole staff event')
+                rows.append((staff,cursor,d,e,g));cursor+=d
+            if cursor!=cap:raise ValueError('staff capacity not satisfied; no implicit rests or tuplets')
     return tuple(rows),source
 
 
@@ -213,8 +223,10 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
             previous=None
             for staff,onset,d,e,g in rows:
                 i=s.staffs.index(staff)+1
-                if previous is not None and staff!=previous:_sub(_sub(bar,'backup'),'duration',int(cap*div))
-                previous=staff
+                lane=(staff,e.voice)
+                if previous is not None and lane!=previous:_sub(_sub(bar,'backup'),'duration',int(cap*div))
+                previous=lane
+                voice=i+(e.voice-1)*len(s.staffs)
                 for k,pitch in enumerate(e.pitches or (None,)):
                     n=_sub(bar,'note',**({'dynamics':'0'} if e.slash else {}))
                     if k:_sub(n,'chord')
@@ -225,7 +237,7 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
                         if pitch.alter:_sub(q,'alter',pitch.alter)
                         _sub(q,'octave',pitch.octave)
                     else:_sub(n,'rest',**({'measure':'yes'} if e.whole_rest else {}))
-                    _sub(n,'duration',int(d*div));_sub(n,'voice',i)
+                    _sub(n,'duration',int(d*div));_sub(n,'voice',voice)
                     if not e.whole_rest:
                         typ,dots=_written(e.written);_sub(n,'type',typ)
                         for _ in range(dots):_sub(n,'dot')
@@ -236,7 +248,7 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
                     if e.slash:_sub(n,'stem',e.stem);_sub(n,'notehead','slash',filled='yes')
                     _sub(n,'staff',i)
                     if g and not k and index in (0,len(t.glyphs)-1):
-                        _sub(_sub(n,'notations'),'tuplet',type='start' if index==0 else 'stop',number='1',**({'bracket':'yes' if t.bracket else 'no'} if index==0 else {}))
+                        _sub(_sub(n,'notations'),'tuplet',type='start' if index==0 else 'stop',number=str(e.voice),**({'bracket':'yes' if t.bracket else 'no'} if index==0 else {}))
         if any(a>=b for a,b in zip(locs,locs[1:])) or (columns is not None and columns!=locs):raise ValueError('unaligned or repeated physical bars')
         columns=locs
     xml=ET.tostring(root,encoding='utf-8',xml_declaration=True)
@@ -263,12 +275,20 @@ def verify_hybrid_xml(xml,parts):
                         or [(q.get('number'),q.findtext('sign'),q.findtext('line')) for q in a.findall('clef')]
                         !=[(str(i),CLEFS[c][0],str(CLEFS[c][1])) for i,c in enumerate(p.clefs,1)]):raise ValueError('serialized musical context differs')
             elif any(q.tag!='divisions' for q in a):raise ValueError('unexpected context change')
-            rows=[];cursor=F(0);staff=1;anchor=None
+            rows=[];cursor=F(0);anchor=None
+            lanes=[(i,v) for i,physical in enumerate(m.scope.staffs,1)
+                   for v in sorted({e.voice for e in m.events if e.staff==physical})]
+            if not lanes:raise ValueError('missing serialized voices')
+            lane_index=0;staff,local_voice=lanes[0]
+            voice=staff+(local_voice-1)*len(p.clefs)
             for child in list(bar)[1:]:
                 if child.tag=='backup':
                     if cursor!=cap or F(int(child.findtext('duration')),div)!=cap:raise ValueError('invalid backup')
-                    cursor=F(0);staff+=1;anchor=None;continue
-                if child.tag!='note' or staff>len(p.clefs) or child.findtext('staff')!=str(staff) or child.findtext('voice')!=str(staff):raise ValueError('serialized staff scope differs')
+                    cursor=F(0);lane_index+=1;anchor=None
+                    if lane_index>=len(lanes):raise ValueError('unexpected serialized voice')
+                    staff,local_voice=lanes[lane_index];voice=staff+(local_voice-1)*len(p.clefs)
+                    continue
+                if child.tag!='note' or staff>len(p.clefs) or child.findtext('staff')!=str(staff) or child.findtext('voice')!=str(voice):raise ValueError('serialized staff scope differs')
                 n=child
                 if any(c.tag not in ('chord','pitch','rest','unpitched','duration','voice','type','dot','accidental','time-modification','stem','notehead','staff','notations') for c in n):raise ValueError('unsupported serialized note child')
                 if any(c.tag!='tuplet' for q in n.findall('notations') for c in q) or len(n.findall('notations/tuplet'))>1:raise ValueError('unsupported serialized notation')
@@ -296,11 +316,11 @@ def verify_hybrid_xml(xml,parts):
                 elif head is not None or stem is not None or n.get('dynamics') is not None:raise ValueError('unintended slash semantics')
                 if chord:
                     if anchor is None or ps is None or mark is not None or anchor[2:8]!=(d,written,False,None,False,r):raise ValueError('invalid chord membership')
-                    rows.append((staff,anchor[1],d,written,False,None,False,r,None,ps))
+                    rows.append((staff,anchor[1],d,written,False,None,False,r,None,ps,voice))
                 else:
-                    anchor=(staff,cursor,d,written,slash is not None,stem,whole,r,mark,ps);rows.append(anchor);cursor+=d
+                    anchor=(staff,cursor,d,written,slash is not None,stem,whole,r,mark,ps,voice);rows.append(anchor);cursor+=d
                 if cursor>cap:raise ValueError('voice exceeds capacity')
-            if staff!=len(p.clefs) or cursor!=cap:raise ValueError('incomplete serialized timeline')
+            if lane_index!=len(lanes)-1 or cursor!=cap:raise ValueError('incomplete serialized timeline')
             expected=[]
             for i,t,d,e,g in timing_rows(m,cap)[0]:
                 staff=m.scope.staffs.index(i)+1;r=None if g is None else (g[0].actual,g[0].normal,TYPES[g[0].unit] if g[0].unit is not None else None)
@@ -308,10 +328,10 @@ def verify_hybrid_xml(xml,parts):
                     mark=None
                     if g and not k:
                         group,index=g
-                        if index==0:mark=('start','yes' if group.bracket else 'no','1')
-                        elif index==len(group.glyphs)-1:mark=('stop',None,'1')
+                        if index==0:mark=('start','yes' if group.bracket else 'no',str(e.voice))
+                        elif index==len(group.glyphs)-1:mark=('stop',None,str(e.voice))
                     pitch=None if ps is None else (ps.letter,ps.alter,ps.octave,{'double_sharp':'double-sharp','double_flat':'flat-flat'}.get(e.accidentals[k],e.accidentals[k]))
-                    expected.append((staff,t,d,e.written,e.slash,e.stem,e.whole_rest,r,mark,pitch))
+                    expected.append((staff,t,d,e.written,e.slash,e.stem,e.whole_rest,r,mark,pitch,staff+(e.voice-1)*len(p.clefs)))
             if rows!=expected:raise ValueError('serialized hybrid notation differs from reviewed source events')
 
 
@@ -385,3 +405,63 @@ def from_tuplet_candidate(number,scope,rhythm,*,document,pitches,reference):
         groups.extend(path.groups)
     if set(pitches)!=used:raise ValueError('exact reviewed pitch coverage required')
     return HybridMeasure(str(number),document,scope,tuple(events),tuple(groups),reference)
+
+
+def from_polyphonic_tuplet_candidate(number,scope,rhythm,*,document,pitches,capacity,reference):
+    """Adapt a unique scoped two-voice candidate, with separately reviewed pitch.
+
+    Validate original cursor/onset/elapsed evidence against independently
+    reconstructed written values and groups. No implicit voice padding.
+    """
+    from .native_tuplet_voices import TupletPolyphonicScreen
+    if (not isinstance(rhythm,TupletPolyphonicScreen) or not rhythm.unique or len(rhythm.candidates)!=1
+            or (rhythm.scope_id,rhythm.document)!=(scope.id,document) or not document or not reference.strip()):
+        raise ValueError('unique scoped rhythm and independent review required')
+    return _from_voice_paths(number,scope,rhythm.candidates[0],document,pitches,capacity,reference)
+
+
+def _from_voice_paths(number,scope,rows,document,pitches,capacity,reference):
+    cap=F(capacity)
+    if cap<=0 or tuple(r.timeline.staff for r in rows)!=scope.staffs:
+        raise ValueError('complete physical staff scope required')
+    events=[];groups=[];used=set();elapsed={}
+    for r in rows:
+        path=r.timeline
+        if len(path.events)!=len(r.written) or path.voices not in (1,2):
+            raise ValueError('invalid complete voice timeline')
+        if {t.voice for t in path.events}!=set(range(path.voices)):
+            raise ValueError('voice inventory differs')
+        for t,w in sorted(zip(path.events,r.written),key=lambda q:(q[0].voice,q[0].onset)):
+            e=t.event
+            if ((e.page,e.staff,e.measure)!=(scope.page,path.staff,scope.measure)
+                    or w not in e.rhythm.durations or not 0<=t.voice<path.voices
+                    or not scope.region[0]<=e.x<=scope.region[2]):
+                raise ValueError('scope or written duration differs')
+            if e.heads:
+                if not set(e.head_ids)<=set(pitches):raise ValueError('missing reviewed pitch')
+                out=_pitched(e,w,pitches);used.update(e.head_ids)
+            elif e.rest_id is not None:
+                out=HybridEvent(e.staff,(e.rest_id,)+e.rhythm.dot_sources,w,
+                                whole_rest=e.rhythm.basis=='whole-measure-rest')
+            else:raise ValueError('missing source event')
+            out=replace(out,voice=t.voice+1)
+            if out.glyphs[0] in elapsed:raise ValueError('source event reused')
+            elapsed[out.glyphs[0]]=(t.onset,t.duration)
+            events.append(out)
+        groups.extend(r.groups)
+    if set(pitches)!=used:raise ValueError('exact reviewed pitch coverage required')
+    m=HybridMeasure(str(number),document,scope,tuple(events),tuple(groups),reference)
+    out,_=timing_rows(m,cap)
+    if any((onset,d)!=elapsed[e.glyphs[0]] for _,onset,d,e,_ in out):
+        raise ValueError('candidate elapsed timeline differs from source tuplet interpretation')
+    return m
+
+def from_ordinary_polyphonic_candidate(number,scope,rhythm,*,document,pitches,capacity,reference):
+    """Adapt scoped ordinary polyphony, conditioned on independent pitch review."""
+    from .native_polyphonic_screen import PolyphonicScreen
+    from .native_tuplet_voices import TupletVoicePath
+    if (not isinstance(rhythm,PolyphonicScreen) or not rhythm.unique or len(rhythm.candidates)!=1
+            or (rhythm.scope_id,rhythm.document)!=(scope.id,document) or not document or not reference.strip()):
+        raise ValueError('unique scoped rhythm and independent review required')
+    rows=tuple(TupletVoicePath(p,tuple(t.duration for t in p.events),()) for p in rhythm.staffs)
+    return _from_voice_paths(number,scope,rows,document,pitches,capacity,reference)

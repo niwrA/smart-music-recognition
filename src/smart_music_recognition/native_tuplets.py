@@ -181,12 +181,14 @@ class BracketPlacement:
         return TupletGroup(self.staff,self.event_glyphs,self.numeral,self.actual,normal,reference,True,unit)
 
 
-def propose_native_tuplet_brackets(mark,paths,event_read,scopes,staves,*,actual,normal_options,document,page,rules=(),rest_read=None,member_matches=()):
+def propose_native_tuplet_brackets(mark,paths,event_read,scopes,staves,*,actual,normal_options,document,page,rules=(),rest_read=None,member_matches=(),allow_voice_subset=False):
     """Propose exclusive bracket geometry and ordered staff events, not timing.
 
     Numeral identity must already be reviewed. Bracket halves must be separate
     filled paint operations with matching slopes, hook direction and thickness.
     Mixed written values are retained; they are not fitted to a meter here.
+    Optional competing-voice proposals require positive opposing independent
+    stems at the same onset column and complete bracket-facing glyph geometry.
     """
     paths=tuple(paths)
     if rest_read is not None and (rest_read.page!=page or any(p.mark.occurrence.key.document!=document for p in rest_read.placements)):
@@ -237,21 +239,35 @@ def propose_native_tuplet_brackets(mark,paths,event_read,scopes,staves,*,actual,
                     if not -.2*sp<=(edge-line)*a.hook_direction<=7*sp:continue
                     es=sorted((e for e in (*event_read.events,*rest_events) if (e.page,e.staff,e.measure)==(page,i,s.measure)
                                and a.outer_x-.35*sp<=e.x<=b.outer_x+.35*sp),key=lambda e:e.x)
-                    if (len(es)<2 or len(es)>2*actual or any(event_id(e) is None or e.rhythm.conflicts or not e.rhythm.durations for e in es)
-                            or any(h in event_read.unresolved_heads for e in es for h in e.head_ids)
-                            or any(q.x>=r.x for q,r in zip(es,es[1:])) or endpoint(es[0],a.outer_x)>1.2*sp
-                            or endpoint(es[-1],b.outer_x)>1.2*sp):
-                        continue
-                    opposed=any(e.heads and e.direction!=('up' if a.hook_direction==1 else 'down') for e in es)
-                    # Stem direction is not itself a voice label. A mixed
-                    # direction group needs stronger full glyph evidence and
-                    # both printed endpoints, not just approximate head x.
-                    if opposed and (endpoint(es[0],a.outer_x)>.65*sp
-                                    or endpoint(es[-1],b.outer_x)>.65*sp
-                                    or not all(inward(e,a,slope,sp) for e in es)
-                                    or not any(e.heads and e.direction==('up' if a.hook_direction==1 else 'down') for e in es)):
-                        continue
-                    out.append(BracketPlacement(s.id,i,s.measure,mark.operation_id,(a.paint,b.paint),tuple(event_id(e) for e in es),actual,tuple(normal_options),tuple(e.rhythm.durations for e in es),document))
+                    possible=[es]
+                    facing='up' if a.hook_direction==1 else 'down'
+                    if allow_voice_subset:
+                        selected=[e for e in es if e.heads and e.direction==facing]
+                        excluded=[e for e in es if e not in selected]
+                        # Never drop a rest or a solitary opposing note merely
+                        # because the group would otherwise fail a rhythm fit.
+                        if (selected and excluded and all(e.heads and e.stem and e.direction in ('up','down')
+                                and e.direction!=facing and any(q.stem and q.stem!=e.stem
+                                    and abs(q.x-e.x)<=.25*sp and not set(q.head_ids)&set(e.head_ids)
+                                    for q in selected) for e in excluded)
+                                and all(inward(e,a,slope,sp) for e in selected)
+                                and endpoint(selected[0],a.outer_x)<=.65*sp
+                                and endpoint(selected[-1],b.outer_x)<=.65*sp):
+                            possible.append(selected)
+                    for es0 in possible:
+                        if (len(es0)<2 or len(es0)>2*actual or any(event_id(e) is None or e.rhythm.conflicts or not e.rhythm.durations for e in es0)
+                                or any(h in event_read.unresolved_heads for e in es0 for h in e.head_ids)
+                                or any(q.x>=r.x for q,r in zip(es0,es0[1:])) or endpoint(es0[0],a.outer_x)>1.2*sp
+                                or endpoint(es0[-1],b.outer_x)>1.2*sp):
+                            continue
+                        opposed=any(e.heads and e.direction!=facing for e in es0)
+                        # Stem direction is not itself a voice label.
+                        if opposed and (endpoint(es0[0],a.outer_x)>.65*sp
+                                        or endpoint(es0[-1],b.outer_x)>.65*sp
+                                        or not all(inward(e,a,slope,sp) for e in es0)
+                                        or not any(e.heads and e.direction==facing for e in es0)):
+                            continue
+                        out.append(BracketPlacement(s.id,i,s.measure,mark.operation_id,(a.paint,b.paint),tuple(event_id(e) for e in es0),actual,tuple(normal_options),tuple(e.rhythm.durations for e in es0),document))
     return tuple(out)
 
 

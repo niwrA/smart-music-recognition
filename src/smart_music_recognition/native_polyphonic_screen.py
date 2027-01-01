@@ -41,6 +41,8 @@ class PolyphonicScreen:
     candidates: tuple[tuple[StaffVoicePath,...],...]
     reference: str
     provisional_whole_groups: tuple[tuple[int,...],...] = ()
+    scope_id: str = ""
+    document: str = ""
     @property
     def unique(self):return self.status=='unique-polyphonic-candidate'
     @property
@@ -191,8 +193,10 @@ def screen_native_polyphony(scope,replay,crossings,event_read,rest_read,matches,
     No reference-guided choices.
     """
     if not isfinite(spacing) or spacing<=0 or max_combinations<2:raise ValueError('positive spacing and finite combination budget required')
+    def out(status,candidates=(),groups=()):
+        return PolyphonicScreen(status,tuple(candidates),reference,groups,scope.id,replay.document)
     status,events=_prepare_scope(scope,replay,crossings,event_read,rest_read,matches,capacity=capacity,reference=reference,owned_overlaps=owned_overlaps)
-    if status!='prepared':return PolyphonicScreen(status,(),reference)
+    if status!='prepared':return out(status)
     if whole_stacks is not None and competing_whole_groups is None:
         raise ValueError('explicit stack separation evidence review required')
     events,groups=_group_aligned_wholes(events,whole_stacks,competing_whole_groups or ())
@@ -200,8 +204,8 @@ def screen_native_polyphony(scope,replay,crossings,event_read,rest_read,matches,
     for staff in scope.staffs:
         row=search_native_staff_voices((e for e in events if e.staff==staff),capacity,
                     spacing=spacing,max_nodes=max_nodes,max_paths=max_paths)
-        if row.status=='truncated':return PolyphonicScreen('candidate-search-truncated',(),reference)
-        if not row.paths:return PolyphonicScreen('unresolved-staff-voices',(),reference)
+        if row.status=='truncated':return out('candidate-search-truncated')
+        if not row.paths:return out('unresolved-staff-voices')
         paths.append(row.paths)
     def compatible(rows):
         points=[(r.staff,e.onset,e.event.x) for r in rows for e in r.events if e.event.heads]
@@ -212,9 +216,9 @@ def screen_native_polyphony(scope,replay,crossings,event_read,rest_read,matches,
         return True
     candidates=[]
     for n,rows in enumerate(product(*paths),1):
-        if n>max_combinations:return PolyphonicScreen('candidate-search-truncated',tuple(candidates),reference,groups)
+        if n>max_combinations:return out('candidate-search-truncated',candidates,groups)
         if compatible(rows):candidates.append(rows)
-    return PolyphonicScreen('unique-polyphonic-candidate' if len(candidates)==1 else 'ambiguous' if candidates else 'unresolved-parallel-onset-geometry',tuple(candidates),reference,groups)
+    return out('unique-polyphonic-candidate' if len(candidates)==1 else 'ambiguous' if candidates else 'unresolved-parallel-onset-geometry',candidates,groups)
 
 
 def project_polyphonic_candidate(scope,polyphony,pitch,ownership,*,measure_number,capacity,reference):

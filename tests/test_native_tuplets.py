@@ -94,3 +94,22 @@ class BracketTests(unittest.TestCase):
         self.assertEqual(len(run(boxes)),1)
         self.assertEqual(run(boxes[:-1]),())
         self.assertEqual(run((*boxes[:-1],replace(boxes[-1],box=(78,-8,90,-1)))),())
+
+    def test_explicit_competing_voice_subset_requires_coincident_opposing_stem(self):
+        from smart_music_recognition.vector_shapes import PaintedPath
+        from smart_music_recognition.native_tuplets import propose_native_tuplet_brackets
+        def path(i,pts):
+            return PaintedPath(2,i,tuple(('m' if j==0 else 'l',(q,)) for j,q in enumerate(pts))+(('h',()),),'nonzero')
+        a=path(51,((17,0),(55,0),(55,1),(18,1),(18,7),(17,7)))
+        b=path(52,((92,0),(65,0),(65,1),(91,1),(91,7),(92,7)))
+        f=NativeTupletTests().fixture();mark=replace(f['marks'][0],box=(57,-3,63,4));scope=replace(f['scopes'][0],region=(0,-20,120,100))
+        original=f['event_read'];e=original.events[0]
+        other=replace(e,heads=(replace(e.heads[0],id=41),),stem='opposed',direction='down')
+        boxes=tuple(gm(i,'notehead.filled',(x-12,36,x,44)) for i,x in enumerate((30,60,90),1))
+        def run(extra,allow):
+            ev=replace(original,events=original.events+(extra,))
+            return propose_native_tuplet_brackets(mark,(a,b),ev,(scope,),f['staves'],actual=3,normal_options=(2,),document=DOC,page=2,member_matches=boxes,allow_voice_subset=allow)
+        self.assertEqual(run(other,False),())
+        out=run(other,True)
+        self.assertEqual(len(out),1);self.assertEqual(out[0].event_glyphs,(1,2,3))
+        self.assertFalse(any(p.event_glyphs==(1,2,3) for p in run(replace(other,x=other.x+10),True)))

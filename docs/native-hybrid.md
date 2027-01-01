@@ -52,8 +52,21 @@ positive bracket member subset must already be known; it remains a contiguous
 chain in one exact voice cursor even if another voice interleaves horizontally.
 Written and elapsed values remain separate, and complete candidates are
 checked for cross-staff onset compatibility. This is a rhythm candidate only:
-automatic ambiguous overlapping bracket membership and multi-voice tuplet
-pitch/export are not established by this search.
+automatic ambiguous overlapping bracket membership is not established by
+this search. Opt-in bracket subset proposals require independent opposing
+stems at the same onset column and tight positive glyph geometry; a rest or
+solitary opposing event cannot be discarded to make a duration fit.
+
+The bounded hybrid adapter accepts the unique document-bound ordinary or
+tuplet polyphonic candidate after independent pitch review. Written values
+and group ratios must reconstruct every candidate onset and elapsed duration
+exactly. Each staff-local voice has a complete independent cursor; group
+membership cannot cross a voice. MusicXML voices keep stable staff-derived
+identifiers and explicit backups, and the independent readback checks every
+voice, chord, rest and tuplet marker. The sparse candidate matrix inspector
+reports missing part-measure cells and contiguous fully represented runs;
+export requires a complete declared matrix or an explicitly selected complete
+run. Missing cells are never replaced with guessed or silent notes.
 
 ## Complete declared matrix, bounded notation subset
 
@@ -66,7 +79,7 @@ caller is responsible for complete positive geometric membership in that path.
 
 `hybrid_musicxml_bytes` requires fixed key/meter/clef context per part, the
 explicit ordered part and measure matrix, one physical document, and exact
-physical staff bindings. Every declared staff must consume the complete meter;
+physical staff bindings. Every declared staff voice must consume the complete meter;
 no omitted or unrepresented cells are padded. Physical glyphs cannot belong to
 multiple parts or bars. The declared part bars must align physically. XML
 contains rational elapsed durations, written types, separate unpitched slash
@@ -74,7 +87,7 @@ heads, and explicit time-modification/group start/stop for reviewed tuplets.
 The serialized XML is independently replayed for staff, voice, chord, pitch,
 written duration, elapsed duration, tuplet and slash semantics. MXL is verified
 against the exact generated payload. This is a separate reviewed subset, not a
-replacement for the stricter general pitched exporter: multi-voice staff,
+replacement for the stricter general pitched exporter: cross-staff voice,
 graces, changing context, ties/slurs, beam engraving, annotations, pickups and
 full document completeness remain outside this bridge. Silent playback is a
 hint only. A complete *declared* matrix is not a claim that the original score
@@ -95,3 +108,5 @@ separate slash attack, fractional timing (pitched events rounded by the importer
 to six decimals), staff assignment and part count without warnings. This tests
 the parser, not a real browser, consumer MXL upload flow, rendered output or
 playback. Those remain open.
+
+A separate original two-voice tuplet fixture was passed through the same Tango Arranger parser bridge. It preserved both MusicXML voice identifiers, exact staff identity and independently reconstructed simultaneous and fractional note timings (the importer rounds to six decimals). Browser rendering and actual MXL upload remain untested.
