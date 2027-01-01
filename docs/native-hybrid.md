@@ -26,13 +26,25 @@ values must equal the actual count times that unit. The separate
 examples (including reviewed digit value) with complete primary-beam groups
 using source-local staff, scope, center and gap geometry. It also proposes
 pairs of filled L-shaped bracket halves with matching slope, hook direction,
-thickness, numeral gap, and ordered event/stem endpoints. A bracket candidate
+thickness, numeral gap, and ordered event/stem endpoints. Independently placed ordinary rests can participate; full recognized glyph boundaries supplement stem and left-head anchors. Competing numeral, bracket or event ownership abstains. A bracket candidate
 can retain unequal written values and a different event count; it does not
 establish metrical timing or a uniquely reviewed ratio. The ordinary rhythm
 screen refuses recognized or competing tuplet labels. No automatic raster
 numeral recognition or nested groups are claimed. Explicitly reviewed
 mixed-value groups can be exported using a normal-type unit and exact rational
 timing; the bracket detector alone never establishes this review.
+
+The separate `screen_native_tuplet_measure` requires exclusive positive
+bracket proposals, exact complete region replay and all rhythmic glyphs and
+beam memberships. It narrows absence-based written values only with positive
+source membership and full regional accounting. It searches supplied ratio
+options and valid subdivision units using rational arithmetic; capacity may
+eliminate hypotheses but cannot establish a numeral or add a ratio. Multiple
+complete paths or budget exhaustion abstain. Parallel staves must each have
+a complete timeline with compatible onset geometry. The separate accidental
+inventory check and `from_tuplet_candidate` adapter require independent
+pitch and source review before conditional hybrid export. This screen is
+limited to nonnested, paired-bracket groups and one voice per staff.
 
 ## Complete declared matrix, bounded notation subset
 

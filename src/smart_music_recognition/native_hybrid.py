@@ -358,3 +358,30 @@ def propose_tuplet_group(events,positions,*,staff,numeral,numeral_x,actual,norma
     if len(candidates)!=1:return None
     run,bracket=candidates.pop()
     return TupletGroup(staff,run,numeral,actual,normal,reference,bracket)
+
+
+def from_tuplet_candidate(number,scope,rhythm,*,document,pitches,reference):
+    """Adapt one unique conditional screen after separate pitch/source review."""
+    from .native_tuplet_screen import TupletMeasureScreen
+    if (not isinstance(rhythm,TupletMeasureScreen) or not rhythm.unique or not document or not reference.strip()
+            or (rhythm.scope_id,rhythm.document)!=(scope.id,document)
+            or tuple(r.staff for r in rhythm.staffs)!=scope.staffs):
+        raise ValueError('unique scoped tuplet candidate and independent review required')
+    events=[];groups=[];used=set()
+    for r in rhythm.staffs:
+        if len(r.paths)!=1 or len(r.events)!=len(r.paths[0].written):
+            raise ValueError('unique complete staff timeline required')
+        path=r.paths[0]
+        for e,w in zip(r.events,path.written):
+            if (e.page,e.staff,e.measure)!=(scope.page,r.staff,scope.measure) or w not in e.rhythm.durations:
+                raise ValueError('scope or written duration differs')
+            if e.heads:
+                if not set(e.head_ids)<=set(pitches):raise ValueError('missing reviewed pitch')
+                events.append(_pitched(e,w,pitches));used.update(e.head_ids)
+            elif e.rest_id is not None:
+                events.append(HybridEvent(e.staff,(e.rest_id,)+e.rhythm.dot_sources,w,
+                                          whole_rest=e.rhythm.basis=='whole-measure-rest'))
+            else:raise ValueError('missing source event')
+        groups.extend(path.groups)
+    if set(pitches)!=used:raise ValueError('exact reviewed pitch coverage required')
+    return HybridMeasure(str(number),document,scope,tuple(events),tuple(groups),reference)

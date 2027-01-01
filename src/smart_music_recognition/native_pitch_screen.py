@@ -142,3 +142,13 @@ def screen_native_mixed_pitch(scope,replay,rhythm,matches,fences,*,reference,own
         return PitchScreen('unresolved-pitch-order',(),reference)
     return _screen_pitch_event_rows(scope,replay,rows,matches,fences,reference=reference,
                                     owned_overlaps=owned_overlaps,allow_empty_staff=True)
+
+
+def screen_native_tuplet_pitch(scope,replay,rhythm,matches,fences,*,reference,owned_overlaps=None):
+    """Separate spelling check on a unique conditional tuplet staff timeline."""
+    from .native_tuplet_screen import TupletMeasureScreen
+    if (not isinstance(rhythm,TupletMeasureScreen) or not rhythm.unique
+            or (rhythm.scope_id,rhythm.document)!=(scope.id,replay.document)):
+        return PitchScreen('unresolved-rhythm',(),reference)
+    return _screen_pitch_event_rows(scope,replay,tuple((r.staff,r.events) for r in rhythm.staffs),
+                                   matches,fences,reference=reference,owned_overlaps=owned_overlaps)

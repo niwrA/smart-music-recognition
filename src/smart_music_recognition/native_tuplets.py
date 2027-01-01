@@ -167,6 +167,7 @@ class BracketPlacement:
     normal_options: tuple[int,...]
     # Event count may differ from actual subdivision count.
     written_options: tuple[tuple[Fraction,...],...]
+    document: str = ""
 
     def reviewed_group(self,normal,unit,written,*,reference):
         """Convert only reviewed written values and a reviewed subdivision/ratio."""
@@ -180,7 +181,7 @@ class BracketPlacement:
         return TupletGroup(self.staff,self.event_glyphs,self.numeral,self.actual,normal,reference,True,unit)
 
 
-def propose_native_tuplet_brackets(mark,paths,event_read,scopes,staves,*,actual,normal_options,document,page,rules=()):
+def propose_native_tuplet_brackets(mark,paths,event_read,scopes,staves,*,actual,normal_options,document,page,rules=(),rest_read=None,member_matches=()):
     """Propose exclusive bracket geometry and ordered staff events, not timing.
 
     Numeral identity must already be reviewed. Bracket halves must be separate
@@ -188,6 +189,9 @@ def propose_native_tuplet_brackets(mark,paths,event_read,scopes,staves,*,actual,
     Mixed written values are retained; they are not fitted to a meter here.
     """
     paths=tuple(paths)
+    if rest_read is not None and (rest_read.page!=page or any(p.mark.occurrence.key.document!=document for p in rest_read.placements)):
+        raise ValueError("same-page rest evidence required")
+    rest_events=() if rest_read is None else rest_read.events
     if (mark.page!=page or mark.occurrence.key.document!=document or event_read.page!=page
             or any(p.page!=page for p in paths) or len({p.operation_id for p in paths})!=len(paths)
             or type(actual) is not int or not 2<=actual<=9 or not normal_options
@@ -197,7 +201,16 @@ def propose_native_tuplet_brackets(mark,paths,event_read,scopes,staves,*,actual,
     x0,y0,x1,y1=mark.box;cx=(x0+x1)/2;cy=(y0+y1)/2;out=[]
     rules=tuple(rules);stem_x={r.source:(r.x0+r.x1)/2 for r in rules}
     if len(stem_x)!=len(rules):raise ValueError('distinct source rule identities required')
-    def endpoint(e,x):return min(abs(e.x-x),abs(stem_x.get(e.stem,e.x)-x))
+    member_matches=tuple(member_matches)
+    if (len({m.operation_id for m in member_matches})!=len(member_matches)
+            or any(m.page!=page or m.occurrence.key.document!=document for m in member_matches)):
+        raise ValueError('distinct same-page member glyphs required')
+    member_boxes={m.operation_id:m.box for m in member_matches if m.status=='preferred' and m.box and (m.preferred or "").startswith(("notehead.","rest."))}
+    def endpoint(e,x):
+        box_edges=[v for i in (*e.head_ids,*((e.rest_id,) if e.rest_id is not None else ()))
+                   if i in member_boxes for v in (member_boxes[i][0],member_boxes[i][2])]
+        return min(abs(e.x-x),abs(stem_x.get(e.stem,e.x)-x),*(abs(v-x) for v in box_edges))
+    def event_id(e):return e.head_ids[0] if e.heads else e.rest_id
     for s in scopes:
         if s.page!=page or not(s.region[0]<=x0<x1<=s.region[2] and s.region[1]<=y0<y1<=s.region[3]):continue
         for i in s.staffs:
@@ -214,12 +227,28 @@ def propose_native_tuplet_brackets(mark,paths,event_read,scopes,staves,*,actual,
                     edge=staves[i].top if a.hook_direction==1 else staves[i].bottom
                     line=a.outer_y+slope*(cx-a.outer_x)
                     if not -.2*sp<=(edge-line)*a.hook_direction<=7*sp:continue
-                    es=sorted((e for e in event_read.events if (e.page,e.staff,e.measure)==(page,i,s.measure)
+                    es=sorted((e for e in (*event_read.events,*rest_events) if (e.page,e.staff,e.measure)==(page,i,s.measure)
                                and a.outer_x-.35*sp<=e.x<=b.outer_x+.35*sp),key=lambda e:e.x)
-                    if (len(es)<2 or len(es)>2*actual or any(not e.heads or e.rhythm.conflicts or not e.rhythm.durations for e in es)
+                    if (len(es)<2 or len(es)>2*actual or any(event_id(e) is None or e.rhythm.conflicts or not e.rhythm.durations for e in es)
                             or any(h in event_read.unresolved_heads for e in es for h in e.head_ids)
                             or any(q.x>=r.x for q,r in zip(es,es[1:])) or endpoint(es[0],a.outer_x)>1.2*sp
-                            or endpoint(es[-1],b.outer_x)>1.2*sp or any(e.direction!=('up' if a.hook_direction==1 else 'down') for e in es)):
+                            or endpoint(es[-1],b.outer_x)>1.2*sp or any(e.heads and e.direction!=('up' if a.hook_direction==1 else 'down') for e in es)):
                         continue
-                    out.append(BracketPlacement(s.id,i,s.measure,mark.operation_id,(a.paint,b.paint),tuple(e.head_ids[0] for e in es),actual,tuple(normal_options),tuple(e.rhythm.durations for e in es)))
+                    out.append(BracketPlacement(s.id,i,s.measure,mark.operation_id,(a.paint,b.paint),tuple(event_id(e) for e in es),actual,tuple(normal_options),tuple(e.rhythm.durations for e in es),document))
     return tuple(out)
+
+
+def exclusive_bracket_placements(alternatives):
+    """Retain only a sole placement with no competing numeral/paint/event claim."""
+    rows=tuple(tuple(r) for r in alternatives)
+    def overlaps(a,b):
+        return (a.numeral==b.numeral or bool(set(a.halves)&set(b.halves))
+                or bool(set(a.event_glyphs)&set(b.event_glyphs)))
+    return tuple(r[0] for i,r in enumerate(rows) if len(r)==1 and
+                 not any(overlaps(r[0],p) for j,q in enumerate(rows) if i!=j for p in q))
+
+
+def bracket_scope_claims(scope,placements):
+    """Source members for replay, conditional on exclusive positive geometry."""
+    return tuple(sorted({m for p in placements if p.scope_id==scope.id
+                         for m in (f'glyph:{p.numeral}',*(f'paint:{i}' for i in p.halves))}))

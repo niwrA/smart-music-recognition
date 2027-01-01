@@ -58,3 +58,24 @@ class BracketTests(unittest.TestCase):
         self.assertTrue(group.bracket);self.assertEqual(group.unit,F(1,2))
         with self.assertRaises(ValueError):r[0].reviewed_group(2,F(1,4),(F(1,2),)*3,reference='invalid unit')
         self.assertEqual(propose_native_tuplet_brackets(mark,(a,),f['event_read'],(scope,),f['staves'],actual=3,normal_options=(2,),document=DOC,page=2),())
+
+    def test_rest_endpoint_and_full_glyph_edge(self):
+        from smart_music_recognition.vector_shapes import PaintedPath
+        from smart_music_recognition.native_tuplets import propose_native_tuplet_brackets,exclusive_bracket_placements
+        from smart_music_recognition.native_rests import read_native_rests,RestInterval
+        def path(i,pts):
+            return PaintedPath(2,i,tuple(('m' if j==0 else 'l',(q,)) for j,q in enumerate(pts))+(('h',()),),'nonzero')
+        a=path(51,((17,0),(55,0),(55,1),(18,1),(18,7),(17,7)))
+        b=path(52,((97,0),(65,0),(65,1),(96,1),(96,7),(97,7)))
+        f=NativeTupletTests().fixture();mark=replace(f['marks'][0],box=(57,-3,63,4));scope=replace(f['scopes'][0],region=(0,-20,120,100))
+        rest=gm(40,'rest.quarter',(18,24,28,40))
+        rest_read=read_native_rests((rest,),f['staves'],{0:(RestInterval(10,110,0,'fixture'),)},page=2)
+        ev=replace(f['event_read'],events=f['event_read'].events[1:])
+        kw=dict(actual=3,normal_options=(2,4),document=DOC,page=2,rest_read=rest_read)
+        # Native events report the left head edge, not its entire footprint.
+        m=gm(3,'notehead.filled',(78,36,90,44))
+        self.assertEqual(propose_native_tuplet_brackets(mark,(a,b),ev,(scope,),f['staves'],**kw),())
+        out=propose_native_tuplet_brackets(mark,(a,b),ev,(scope,),f['staves'],member_matches=(m,),**kw)
+        self.assertEqual(len(out),1);self.assertEqual(out[0].event_glyphs,(40,2,3))
+        self.assertEqual(exclusive_bracket_placements((out,)),out)
+        self.assertEqual(exclusive_bracket_placements((out,(replace(out[0],numeral=21),))),())

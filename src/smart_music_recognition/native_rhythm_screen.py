@@ -27,7 +27,7 @@ class RhythmScreen:
     def unique(self):return self.status=='unique-ordinary-candidate'
 
 
-def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference,owned_overlaps=None):
+def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference,owned_overlaps=None,tuplet_numerals=()):
     """Check all independent source memberships before per-staff decoding."""
     cap=Fraction(capacity);matches=tuple(matches)
     if (cap<=0 or not reference.strip() or not _matching_region(scope,replay)
@@ -45,9 +45,13 @@ def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacit
     if any(m.operation_id in ids and (m.preferred=='notehead.slash' or
            any(a[0]=='notehead.slash' for a in m.alternatives)) for m in matches):
         return 'unsupported-rhythmic-slash',()
-    if any(m.operation_id in ids and ((m.preferred or '').startswith('tuplet.') or
-           any(a[0].startswith('tuplet.') for a in m.alternatives)) for m in matches):
+    tuplets={m.operation_id for m in matches if m.operation_id in ids and
+             ((m.preferred or '').startswith('tuplet.') or any(a[0].startswith('tuplet.') for a in m.alternatives))}
+    if tuplets!=set(tuplet_numerals):
         return 'unsupported-tuplet',()
+    if any(m.operation_id in tuplets and (m.status!='preferred' or m.preferred!='tuplet.number'
+           or any(a[0]!='tuplet.number' for a in m.alternatives)) for m in matches):
+        return 'unresolved-tuplet-identity',()
     rhythmic={m.operation_id for m in matches if m.status=='preferred' and m.preferred in RHYTHMIC_GLYPHS and m.operation_id in ids}
     uncertain={m.operation_id for m in matches if m.status!='preferred' and m.operation_id in ids
                and (not m.alternatives or any(q[0] in RHYTHMIC_GLYPHS for q in m.alternatives))}
