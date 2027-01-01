@@ -95,3 +95,5 @@ Only original synthetic fixtures and material explicitly authorized for public r
 Dependencies and model weights must have reviewed, compatible licenses before public distribution. Contributions should include independently verifiable test cases and report actual versus expected outcomes, including known failures.
 
 Licensed under Apache-2.0.
+
+The independent native export guard rejects physical staffs claimed by multiple owners, including different parts, before XML readback. The experimental `paired_adjudication` helper scores explicitly aligned, independently reviewed part-measure events against two recognition outputs, counting both-correct, each-only-correct, neither-correct, and unmatched extras separately. Unknown pitches never match, and duplicate events preserve multiplicity. This is exact semantic comparison, not automatic alignment, visual adjudication, or proof of full-score parity. Original synthetic tests exercise staff ownership, voice, chord, rest and unresolved-pitch cases.

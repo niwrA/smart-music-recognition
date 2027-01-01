@@ -74,10 +74,19 @@ class ExportGuardTests(unittest.TestCase):
     def test_cross_part_physical_measure_alignment(self):
         import copy
         p, _ = fixture(); q = copy.deepcopy(p); q.id = 'Q'
+        with self.assertRaisesRegex(ValueError, 'multiple owners'):
+            validate_export_source_matrix((p,q))
+        for e in q.measures[0].events + q.measures[0].graces: e.binding.staff += 2
         validate_export_source_matrix((p,q))
         for e in q.measures[0].events + q.measures[0].graces: e.source.measure = 1
         with self.assertRaisesRegex(ValueError, 'not aligned'):
             validate_export_source_matrix((p,q))
+
+    def test_forward_staff_alias_within_part(self):
+        p, _ = fixture()
+        p.measures[0].events[2].binding.staff = 0
+        with self.assertRaisesRegex(ValueError, "multiple owners"):
+            validate_export_source_matrix((p,))
 
     def test_reverse_staff_alias_guard(self):
         p, _ = fixture()

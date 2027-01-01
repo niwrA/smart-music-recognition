@@ -24,6 +24,7 @@ def validate_export_source_matrix(parts):
     """
     columns = None
     reverse = {}
+    forward = {}
     for p in parts:
         physical = []
         expected = set(range(1, len(p.clefs) + 1))
@@ -45,6 +46,10 @@ def validate_export_source_matrix(parts):
                 key = (b.page, b.system, p.id, b.part_staff)
                 if reverse.setdefault(key, b.staff) != b.staff:
                     raise ValueError('one part staff aliases multiple physical staves')
+                physical_key = (b.page, b.staff)
+                owner = (b.system, p.id, b.part_staff)
+                if forward.setdefault(physical_key, owner) != owner:
+                    raise ValueError('physical staff aliases multiple owners')
         if any(a >= b for a, b in zip(physical, physical[1:])):
             raise ValueError('physical source bars reused or out of order')
         if columns is not None and physical != columns:
