@@ -98,3 +98,12 @@ straight-rule roles from musical source crossings, and resolve
 same-staff polyphony without weakening the part ownership guard.
 The source PDFs, references, derived imagery and score-specific
 diagnostics remain outside the public repository.
+
+## Extended filled hairpins
+
+The filled-vector reader accepts a width of up to 56 staff spaces for a
+long engraved hairpin, independently of measure width. The entire shape
+must remain within a positively fenced annotation lane. The original
+seven-vertex topology, symmetry, thickness, open-end and apex checks
+remain mandatory; longer horizontal strokes, partial paths and irregular
+filled wedges do not become annotation claims merely because of length.

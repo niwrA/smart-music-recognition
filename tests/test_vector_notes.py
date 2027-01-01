@@ -111,3 +111,28 @@ class VectorNotesTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+class ExtendedLedgerTests(unittest.TestCase):
+    def test_displaced_whole_pair_supports_full_wide_ledger(self):
+        s=staff()
+        # Two adjacent steps above staff and near-touching heads, each
+        # centered in its own column. Actual wide ledger spans both.
+        a=VectorShapeMatch(1,1,(30,-9,48,1),"preferred","notehead.whole",())
+        b=VectorShapeMatch(1,2,(47,-14,65,-4),"preferred","notehead.whole",())
+        # centers -4, -9 -> residual .1 to steps -3,-4.
+        wide=Rule(26,0,69,0,"wide",.6)
+        upper=Rule(43,-10,69,-10,"upper",.6)
+        bounds={0:(BarBoundary(0,(),"left"),BarBoundary(200,(),"right"))}
+        hs=place_vector_heads([a,b],[wide,upper],[s],page=1,boundaries=bounds)
+        self.assertEqual([h.position.step for h in hs],[-3,-4])
+        self.assertEqual([tuple(r.source for r in h.position.ledgers) for h in hs],
+                         [("wide",),("wide","upper")])
+        self.assertIsNone(place_vector_heads([a],[wide,upper],[s],page=1,boundaries=bounds)[0].position)
+        self.assertTrue(all(h.position is None for h in place_vector_heads([a,b],[wide,upper],[s],page=1)))
+
+    def test_wide_ledger_with_incompatible_geometry_abstains(self):
+        a=VectorShapeMatch(1,1,(30,-9,48,1),"preferred","notehead.whole",())
+        b=VectorShapeMatch(1,2,(47,-14,65,-4),"preferred","notehead.whole",())
+        s=staff();bounds={0:(BarBoundary(0,(),"left"),BarBoundary(200,(),"right"))}
+        for r in (Rule(20,0,69,0,"wide",.6),Rule(26,0,69,0,"wide",4),Rule(26,1.8,69,1.8,"wide",.6)):
+            self.assertTrue(all(h.position is None for h in place_vector_heads([a,b],[r],[s],page=1,boundaries=bounds)))

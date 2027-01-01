@@ -55,3 +55,17 @@ stems, displaced seconds and barline rejection.
 Real-score development audits must be separate from public fixtures;
 evaluate both correctly placed and missed or incorrectly assigned heads,
 rather than treating coverage within a template-matched subset as recall.
+
+## Extended ledger strokes on displaced whole heads
+
+Ordinary ledger lines retain their original width bound. An extended
+line is admitted for a specific head only when exactly two distinct
+preferred whole-head envelopes on adjacent staff steps jointly explain
+the complete stroke, including both ends and their staff-relative
+margin. Both heads must have the same independently established physical
+measure and must require the line in their ledger chains. Head widths,
+near-touching displaced columns, thickness and exact ledger ordinate
+are bounded. Each head still has to satisfy every required ledger
+level, and competing staff placements remain alternatives. This is
+physical note-placement evidence, not an automatic chord or voice
+interpretation.

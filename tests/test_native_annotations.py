@@ -95,3 +95,13 @@ class EmbeddedChordAccidentalsTests(unittest.TestCase):
         self.assertFalse(chord_label_candidates(gs+[glyph(4,'z',22)],**kw,accidental_keys={gs[1].key:'♭'}))
         for bad in ({gs[1].key:'x'},{gs[0].key:'♭'},{GlyphKey('f'*64,2,2):'♭'}):
             with self.assertRaises(ValueError):chord_label_candidates(gs,**kw,accidental_keys=bad)
+
+class LongHairpinTests(unittest.TestCase):
+    def test_long_closed_shape_and_lane_fence(self):
+        points=((130,10),(0,8),(0,8.5),(114,10.25),(0,12),(0,12.5),(130,10.5))
+        a=filled_hairpin(shape(points),spacing=3,region=(-1,0,131,20))
+        self.assertEqual(a.direction,'diminuendo')
+        self.assertIsNone(filled_hairpin(shape(points),spacing=3,region=(-1,0,120,20)))
+        self.assertIsNone(filled_hairpin(shape(tuple((x*2,y) for x,y in points)),spacing=3,region=(-1,0,261,20)))
+        distorted=list(points);distorted[3]=(114,11.8)
+        self.assertIsNone(filled_hairpin(shape(tuple(distorted)),spacing=3,region=(-1,0,131,20)))

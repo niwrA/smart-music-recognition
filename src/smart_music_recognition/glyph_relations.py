@@ -46,6 +46,10 @@ class GlyphRelation:
     mark: GlyphMatch
     candidates: tuple[Attachment,...]
     conflict: str|None=None
+    # Retain original local alternatives when a joint source constraint
+    # establishes a unique complete chord assignment.
+    prior_candidates: tuple[Attachment,...]=()
+    resolution: str|None=None
 
     @property
     def status(self):
@@ -98,14 +102,19 @@ def associate_glyph_marks(matches: Sequence[GlyphMatch], heads: Sequence[PlacedH
         for p in h.positions:
             if not 0<=p.staff<len(staves):raise ValueError("unknown staff index")
             for e in p.stems:claims.setdefault(e.rule.source,[]).append((h,p,e))
-    stem_groups=[]
+    stem_groups=[];chord_groups=[]
     for source,rows in claims.items():
-        if any(h.position is None or len(p.stems)!=1 or h.match.preferred!="notehead.filled" for h,p,e in rows):
+        if any(h.position is None or len(p.stems)!=1 or h.match.status!="preferred"
+               or h.match.preferred not in ("notehead.filled","notehead.open") for h,p,e in rows):
             continue
-        keys={(p.staff,p.measure,e.direction) for h,p,e in rows}
-        if len(keys)!=1:continue
-        i,measure,direction=keys.pop()
-        stem_groups.append((i,measure,direction,rows[0][2].rule,tuple(sorted(h.match.operation_id for h,p,e in rows))))
+        keys={(p.staff,p.measure,e.direction,h.match.preferred) for h,p,e in rows}
+        if len(keys)!=1 or len({p.step for h,p,e in rows})!=len(rows):continue
+        i,measure,direction,kind=keys.pop()
+        ids=tuple(sorted(h.match.operation_id for h,p,e in rows))
+        if kind=="notehead.filled":
+            stem_groups.append((i,measure,direction,rows[0][2].rule,ids))
+        if measure is not None and len(ids)>1:
+            chord_groups.append((i,measure,ids))
     relations=[]
     for m in matches:
         if m.preferred not in SUPPORTED or m.status!="preferred":continue
@@ -140,7 +149,10 @@ def associate_glyph_marks(matches: Sequence[GlyphMatch], heads: Sequence[PlacedH
                     if len(refs)!=1:continue
                     refs_anchor=()
                     if m.preferred in ACCIDENTALS:
-                        if not -.18<=(l-a)/s<=1.55 or ox>=cx or not y-.15*s<=cy<=b+.15*s:continue
+                        max_gap=1.55
+                        if (l-a)/s>max_gap and _displaced_whole_accidental_gap(h,p,heads,staves[p.staff],a):
+                            max_gap=2.5
+                        if not -.18<=(l-a)/s<=max_gap or ox>=cx or not y-.15*s<=cy<=b+.15*s:continue
                         fit=attachment_profile.fit(m,s,None,scope=scope) if attachment_profile else None
                         if fit and fit.status=="conflicting":
                             conflict="conflicting-anchor-calibration";continue
@@ -148,7 +160,7 @@ def associate_glyph_marks(matches: Sequence[GlyphMatch], heads: Sequence[PlacedH
                         ay=fit.y if calibrated else oy
                         if calibrated:refs_anchor=fit.references
                         dx=(l-a)/s;dy=abs(ay-cy)/s
-                        if not -.18<=dx<=1.55 or dy>.20 or ox>=cx or not y-.15*s<=cy<=b+.15*s:continue
+                        if not -.18<=dx<=max_gap or dy>.20 or ox>=cx or not y-.15*s<=cy<=b+.15*s:continue
                     else:
                         # Augmentation dots lie just to the right of a head.
                         # For a note on a line, neighboring spaces are possible.
@@ -161,6 +173,7 @@ def associate_glyph_marks(matches: Sequence[GlyphMatch], heads: Sequence[PlacedH
                     if h.position is None:conflict="ambiguous-head-placement"
         candidates=tuple(sorted(candidates,key=lambda c:(c.staff,c.head_ids,c.stem or "")))
         relations.append(GlyphRelation(m,candidates,conflict))
+    relations=_resolve_complete_chord_dots(relations,chord_groups)
     # More than one independent mark of the same family on one physical
     # target is unresolved, rather than silently accepting conflicting glyphs.
     owners={}
@@ -177,3 +190,80 @@ def associate_glyph_marks(matches: Sequence[GlyphMatch], heads: Sequence[PlacedH
             conflict="beam-and-flag"
         result.append(replace(rel,conflict=conflict))
     return tuple(result)
+
+
+def _resolve_complete_chord_dots(relations,chord_groups):
+    """Use only a unique perfect matching of a complete shared-stem chord.
+
+    A dot can occupy a neighboring space of either line head. The event's
+    complete one-dot-per-head inventory is a joint constraint, not a local
+    nearest-neighbor rule. Keep original candidates for audit; a rival
+    outside the chord, missing dot, or multiple perfect matchings abstains.
+    """
+    out=list(relations)
+    for staff,measure,heads in chord_groups:
+        ids=set(heads)
+        if not 2<=len(ids)<=8:continue
+        indexes=[i for i,r in enumerate(relations) if r.mark.preferred==DOT
+                 and any(ids.intersection(c.head_ids) for c in r.candidates)]
+        if len(indexes)!=len(ids):continue
+        choices={}
+        for i in indexes:
+            r=relations[i]
+            if (r.conflict is not None or not r.candidates
+                or any(c.staff!=staff or c.measure!=measure or c.stem is not None
+                       or len(c.head_ids)!=1 or c.head_ids[0] not in ids
+                       for c in r.candidates)
+                or len({c.head_ids for c in r.candidates})!=len(r.candidates)):
+                break
+            choices[i]=r.candidates
+        if len(choices)!=len(ids):continue
+        order=sorted(indexes,key=lambda i:(len(choices[i]),i))
+        solutions=[]
+        def search(k,used,selected):
+            if len(solutions)>=2:return
+            if k==len(order):
+                if used==ids:solutions.append(tuple(selected))
+                return
+            j=order[k]
+            for c in choices[j]:
+                h=c.head_ids[0]
+                if h not in used:search(k+1,used|{h},selected+[(j,c)])
+        search(0,set(),[])
+        if len(solutions)!=1:continue
+        for j,c in solutions[0]:
+            r=relations[j]
+            if len(r.candidates)>1:
+                out[j]=replace(r,candidates=(c,),prior_candidates=r.candidates,
+                               resolution="unique-complete-chord-dot-assignment")
+    return out
+
+
+def _displaced_whole_accidental_gap(head,position,heads,staff,mark_right):
+    """Allow a longer left gap only across corroborated displaced columns.
+
+    Ordinary horizontal accidental reach is unchanged. The target must
+    share the right column of a positively placed adjacent whole-head pair
+    with one extended ledger stroke. The mark must be normally adjacent
+    to the left column. Pitch ordinate and body guards remain mandatory;
+    this is no chord grouping or pitch inference by itself.
+    """
+    u=staff.spacing
+    if (head.match.preferred!="notehead.whole" or head.position is None
+            or position.measure is None or head.match.box is None):return False
+    peers=[h for h in heads if h.position is not None and
+           (h.position.staff,h.position.measure)==(position.staff,position.measure)
+           and h.match.preferred=="notehead.whole" and h.match.status=="preferred"
+           and h.match.box is not None]
+    l=head.match.box[0]
+    pairs=[]
+    for a in peers:
+        if not -.18*u<=a.match.box[0]-mark_right<=.65*u:continue
+        for b in peers:
+            if (a is b or abs(a.position.step-b.position.step)!=1
+                    or abs(b.match.box[0]-l)>.18*u
+                    or not -.25*u<=b.match.box[0]-a.match.box[2]<=.3*u):continue
+            av={r.source for r in a.position.ledgers if r.x1-r.x0>3.4*u}
+            bv={r.source for r in b.position.ledgers if r.x1-r.x0>3.4*u}
+            if len(av&bv)==1:pairs.append((a,b))
+    return len(pairs)==1

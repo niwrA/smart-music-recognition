@@ -26,7 +26,8 @@ def filled_hairpin(path:PaintedPath,*,spacing,region):
     """Recognize a narrow, symmetric, single filled chevron.
 
     Reject small accents, thick wedges, curved paths, compound contours and
-    open-ended strokes. Direction follows the physical open end.
+    open-ended strokes. Long wedges still require the same closed, symmetric
+    seven-vertex geometry within one fenced lane. Direction follows the physical open end.
     """
     if not isfinite(spacing) or spacing<=0:raise ValueError('positive spacing required')
     if not _inside(path.box,region):return None
@@ -36,7 +37,7 @@ def filled_hairpin(path:PaintedPath,*,spacing,region):
     if len(commands)!=7 or [op for op,_ in commands]!=['m']+['l']*6:return None
     points=[p[0] for _,p in commands]
     l,t,r,b=path.box;w=r-l;h=b-t
-    if not (3*spacing<=w<=30*spacing and .5*spacing<=h<=3*spacing and w>=3.5*h):return None
+    if not (3*spacing<=w<=56*spacing and .5*spacing<=h<=3*spacing and w>=3.5*h):return None
     tol=.06*spacing
     for side in (-1,1):
         ps=[(side*x,y) for x,y in points]

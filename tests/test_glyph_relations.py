@@ -105,3 +105,50 @@ class GlyphClefTests(unittest.TestCase):
         self.assertEqual((h.position.pitch.letter,h.position.pitch.octave,h.position.pitch.alter),("B",4,None))
         unresolved=replace(m,box=None)
         self.assertIsNone(locate_vector_clefs([unresolved],[sf],[ref],page=2)[0].preferred)
+
+class CompleteChordDotTests(unittest.TestCase):
+    def read(self,marks,extra_heads=()):
+        hs=[gm(1,"notehead.open",(40,26,52,34)),
+            gm(2,"notehead.open",(40,36,52,44))]
+        hs+=list(extra_heads)
+        placed=place(hs,[Rule(52,5,52,40,"shared",.6)])
+        from dataclasses import replace
+        placed=tuple(replace(h,positions=tuple(replace(p,measure=0) for p in h.positions)) for h in placed)
+        return associate_glyph_marks(marks,placed,[staff()],page=2,
+                   event_intervals={0:[EventInterval(10,100,"fixture body")]})
+
+    def test_complete_joint_assignment_preserves_alternatives(self):
+        a=gm(4,"dot.augmentation",(55,33,57,37))
+        b=gm(5,"dot.augmentation",(55,23,57,27))
+        rows=self.read([a,b])
+        self.assertEqual([r.preferred.head_ids for r in rows],[(2,),(1,)])
+        self.assertEqual({c.head_ids for c in rows[0].prior_candidates},{(1,),(2,)})
+        self.assertEqual(rows[0].resolution,"unique-complete-chord-dot-assignment")
+
+    def test_missing_or_multiple_complete_matchings_abstain(self):
+        a=gm(4,"dot.augmentation",(55,33,57,37))
+        self.assertIsNone(self.read([a])[0].preferred)
+        b=gm(5,"dot.augmentation",(58,33,60,37))
+        self.assertTrue(all(r.preferred is None for r in self.read([a,b])))
+
+    def test_external_head_rival_prevents_joint_resolution(self):
+        a=gm(4,"dot.augmentation",(55,33,57,37))
+        b=gm(5,"dot.augmentation",(55,23,57,27))
+        rows=self.read([a,b],(gm(3,"notehead.whole",(38,31,50,39)),))
+        self.assertIsNone(rows[0].preferred)
+
+class DisplacedAccidentalTests(unittest.TestCase):
+    def test_long_gap_requires_supported_displaced_columns(self):
+        from smart_music_recognition.vector_evidence import BarBoundary
+        hs=[gm(1,"notehead.whole",(30,-9,48,1)),gm(2,"notehead.whole",(47,-14,65,-4)),
+            gm(3,"notehead.whole",(47,10,65,20))]
+        rs=(Rule(26,0,69,0,"wide",.6),Rule(43,-10,69,-10,"upper",.6))
+        s=staff();bounds={0:(BarBoundary(0,(),"left"),BarBoundary(200,(),"right"))}
+        a=gm(4,"accidental.sharp",(20,3,29,27),(20,15))
+        def read(hs,rs):
+            h=place_vector_heads(hs,rs,[s],page=2,boundaries=bounds)
+            return associate_glyph_marks([a],h,[s],page=2,
+                         event_intervals={0:[EventInterval(10,100,"fixture body")]})[0]
+        self.assertEqual(read(hs,rs).preferred.head_ids,(3,))
+        self.assertIsNone(read(hs[1:],rs).preferred)
+        self.assertIsNone(read(hs,rs[1:]).preferred)

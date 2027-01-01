@@ -50,7 +50,7 @@ class SharedStem:
     heads: tuple[int, ...]  # native paint operation IDs
 
 
-def _ledger_evidence(rules, staff, x, step):
+def _ledger_evidence(rules, staff, x, step, wide_sources=()):
     s = staff.spacing
     required = (range(-2, step-1, -2) if step < -1 else
                 range(10, step+1, 2) if step > 9 else ())
@@ -58,7 +58,7 @@ def _ledger_evidence(rules, staff, x, step):
     for k in required:
         y = staff.top+k*s/2
         eligible = [r for r in rules if
-                    .6*s <= r.x1-r.x0 <= 3.4*s
+                    .6*s <= r.x1-r.x0 and (r.x1-r.x0 <= 3.4*s or r.source in wide_sources)
                     and r.y1-r.y0 <= .3*s and r.thickness <= .3*s
                     and abs((r.y0+r.y1)/2-y) <= .13*s
                     and r.x0-.08*s <= x <= r.x1+.08*s]
@@ -68,6 +68,52 @@ def _ledger_evidence(rules, staff, x, step):
             return None
         evidence.extend(eligible)
     return tuple(evidence)
+
+
+def _wide_whole_ledger_support(matches,rules,staves,boundaries,*,max_ledger_steps,max_residual):
+    """Support extended ledger strokes only by adjacent displaced whole heads.
+
+    Both head envelopes and their full staff-lattice relationships must
+    explain the wide stroke; neither a random horizontal line nor a single
+    head can authorize an enlarged ledger tolerance. This supplies ledger
+    evidence, not chord grouping, voice assignment or accidental semantics.
+    """
+    whole=[m for m in matches if m.status=="preferred" and m.preferred=="notehead.whole" and m.box]
+    out={}
+    for i,sf in enumerate(staves):
+        u=sf.spacing
+        # The physical first/last measure fence must be independently known.
+        bounds=boundaries.get(i)
+        if bounds is None:continue
+        heads=[]
+        for m in whole:
+            l,t,r,b=m.box;x=(l+r)/2;y=(t+b)/2
+            q=2*(y-sf.top)/u;k=round(q)
+            if (not sf.left<=x<=sf.right or not -max_ledger_steps<=k<=8+max_ledger_steps
+                    or abs(q-k)/2>max_residual or not 1.2*u<=r-l<=2.4*u
+                    or not .65*u<=b-t<=1.5*u):continue
+            required=tuple(range(-2,k-1,-2) if k<-1 else range(10,k+1,2) if k>9 else ())
+            measure=_measure_index(m.box,bounds,u)
+            if required and measure is not None:heads.append((m,k,required,measure))
+        for rule in rules:
+            if not (3.4*u<rule.x1-rule.x0<=5.2*u and rule.y1-rule.y0<=.3*u
+                    and rule.thickness<=.3*u):continue
+            y=(rule.y0+rule.y1)/2;q=2*(y-sf.top)/u;k=round(q)
+            if abs(q-k)/2>.13:continue
+            local=[h for h in heads if k in h[2] and
+                   rule.x0-.08*u<=(h[0].box[0]+h[0].box[2])/2<=rule.x1+.08*u]
+            # Require exactly two physical wide-head candidates, adjacent
+            # diatonic positions and near-touching displaced envelopes.
+            if len(local)!=2:continue
+            a,b=sorted(local,key=lambda h:h[0].box[0])
+            A,B=a[0].box,b[0].box
+            if (a[3]!=b[3] or abs(a[1]-b[1])!=1 or
+                    not -.25*u<=B[0]-A[2]<=.3*u or
+                    not .8*u<=((B[0]+B[2])-(A[0]+A[2]))/2<=2.2*u or
+                    not .1*u<=A[0]-rule.x0<=.7*u or
+                    not .1*u<=rule.x1-B[2]<=.7*u):continue
+            for h in (a,b):out.setdefault((i,h[0].operation_id),set()).add(rule.source)
+    return out
 
 
 def _measure_index(box, boundaries, spacing):
@@ -145,7 +191,7 @@ def place_vector_heads(matches: Sequence[VectorShapeMatch | GlyphMatch], rules: 
     # staff lines are not ledger lines and broad marks are not stems.
     max_spacing=max((s.spacing for s in staves),default=1)
     min_spacing=min((s.spacing for s in staves),default=1)
-    horizontal=[r for r in rules if .6*min_spacing<=r.x1-r.x0<=3.4*max_spacing and r.y1-r.y0<=.3*max_spacing]
+    horizontal=[r for r in rules if .6*min_spacing<=r.x1-r.x0<=5.2*max_spacing and r.y1-r.y0<=.3*max_spacing]
     vertical=[r for r in rules if r.x1-r.x0<=.24*max_spacing and 1.2*min_spacing<=r.y1-r.y0<=10*max_spacing]
     bar_sources={r.source for bs in boundaries.values() for b in bs for r in b.rules}
     local_vertical=[tuple(r for r in vertical if not any(
@@ -153,6 +199,8 @@ def place_vector_heads(matches: Sequence[VectorShapeMatch | GlyphMatch], rules: 
         and r.y0<=other.bottom+.1*other.spacing
         and r.y1>=other.top-.1*other.spacing
         for j,other in enumerate(staves))) for i in range(len(staves))]
+    wide=_wide_whole_ledger_support(matches,horizontal,staves,boundaries,
+                                    max_ledger_steps=max_ledger_steps,max_residual=max_residual)
     result=[]
     for m in matches:
         if m.status!="preferred" or m.preferred not in HEADS:
@@ -173,7 +221,7 @@ def place_vector_heads(matches: Sequence[VectorShapeMatch | GlyphMatch], rules: 
             residual=abs(fractional-step)/2
             if not -max_ledger_steps<=step<=8+max_ledger_steps or residual>max_residual:
                 continue
-            ledger=_ledger_evidence(horizontal,sf,x,step)
+            ledger=_ledger_evidence(horizontal,sf,x,step,wide.get((i,m.operation_id),()))
             if ledger is None:
                 continue
             measure=_measure_index(m.box,boundaries.get(i),s)

@@ -24,8 +24,7 @@ relationships. Exact document/font/CID, symbol, direction and glyph-to-staff
 scale gate transfer to later pages; conflicting calibrated offsets abstain.
 Each calibrated candidate carries source page, glyph, head and review
 references. Generic geometry remains for untrained regimes. The profile does
-not learn chord spacing or dot placement yet. Dot chains, chord-wide dot semantics, displaced chord accidentals,
-cross-staff flags and multiple voices sharing a stem are not fully modeled.
+not learn chord spacing or dot placement yet. Dot chains, arbitrary chord-wide dot patterns, cross-staff flags and multiple voices sharing a stem are not fully modeled.
 
 Reviewed embedded clef glyphs can also serve as opening placement references
 alongside the existing native path-shape route, subject to document and
@@ -35,3 +34,22 @@ context at their observed horizontal location.
 These APIs retain evidence for later semantic decoding. They neither assign
 rhythmic durations nor apply accidental state or export MusicXML. Tests use
 original geometric fixtures; private score audit data is not in this repo.
+
+## Joint chord-dot attachment and displaced accidentals
+
+A unique shared-stem group of two to eight independently placed filled
+or open heads may determine an otherwise ambiguous augmentation-dot
+attachment. The source must provide exactly one candidate dot per head
+with no external head/staff/measure alternative, and the complete
+bipartite assignment must have exactly one perfect matching. Original
+local alternatives and the joint-resolution reason are retained.
+Incomplete, competing or multiply satisfiable assignments are not
+resolved; multiple dots on one head remain outside this bounded rule.
+
+An accidental may have a longer horizontal gap to a displaced whole
+head only when a distinct pair of adjacent, independently placed whole
+heads shares a positively supported wider ledger stroke, the target
+occupies the right column, and the accidental is ordinarily adjacent
+to the left column. Existing pitch ordinate, measure-body and competing
+attachment checks are unchanged. This does not resolve the whole-chord
+interpretation or infer accidental state outside that event.
