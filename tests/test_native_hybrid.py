@@ -123,3 +123,19 @@ class MixedValueTupletTests(unittest.TestCase):
         for bad in (replace(g,unit=None),replace(g,unit=F(1,4))):
             with self.assertRaises(ValueError):timing_rows(replace(m,tuplets=(bad,)),2)
         with self.assertRaises(ValueError):verify_hybrid_xml(xml.replace(b'<normal-type>eighth',b'<normal-type>quarter',1),parts)
+
+class OpenSlashExportTests(unittest.TestCase):
+    def test_written_open_head_roundtrip_and_mutation(self):
+        parts,own=fixture()
+        q=parts[1];m=q.measures[0]
+        e=HybridEvent(2,(8,),F(2),slash=True,stem='down',slash_open=True)
+        changed=(parts[0],replace(q,measures=(replace(m,events=(e,)),)))
+        xml=export(changed,own)
+        note=ET.fromstring(xml).find('.//part[@id="Q"]/measure/note')
+        self.assertEqual(note.findtext('type'),'half')
+        self.assertEqual(note.find('notehead').get('filled'),'no')
+        self.assertEqual(note.findtext('notehead'),'slash')
+        self.assertTrue(export(changed,own,True).startswith(b'PK'))
+        with self.assertRaises(ValueError):verify_hybrid_xml(xml.replace(b'filled="no"',b'filled="yes"'),changed)
+        for bad in (replace(e,slash_open=False),replace(e,written=F(1)),replace(e,slash=False,stem=None)):
+            with self.assertRaises(ValueError):timing_rows(replace(m,events=(bad,)),2)

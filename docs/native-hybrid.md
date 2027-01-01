@@ -11,6 +11,40 @@ inventory and applies the corroborated staff key to the pitched heads only.
 Unknown paint, competing rhythmic glyphs and unresolved crossing/attachment
 cases still abstain.
 
+## Additional native symbol families
+
+Rhythmic slash recognition distinguishes the positively identified filled and
+open written families. The open slash requires an independent stem, exact
+placement, a reviewed open-head identity and an undotted half-note duration;
+a flag on an open slash is a conflict, not evidence for a shorter value.
+Neither family is inferred from a remaining meter gap. Export preserves
+the written MusicXML slash notehead fill and duration, and independent
+XML replay rejects a changed fill attribute. These are unpitched attacks;
+the bridge does not define playback.
+
+Chord-label parsing may receive document-local, explicitly reviewed
+embedded accidental glyph identities in addition to the ordinary text-font
+and slash roles. The complete bounded chord grammar and fenced lane still
+have to match. An isolated glyph, an unknown font, or an accidental outside
+a valid label does not become a chord annotation.
+
+Fermatas with positive identity can be associated with an independently
+placed note or slash anchor when the staff-relative geometry is unique.
+Competing anchors remain unresolved. This establishes annotation ownership,
+not fermata duration or export of ornament semantics.
+
+The frozen glyph profile continues to reject training-page evaluation by
+default. Its separate `match_partition` method explicitly declares disjoint
+source occurrence IDs for same-page post-review application; this is a
+within-page experiment, never a later-page holdout. Automatic learning
+without reviewed positive identity is not enabled.
+
+An optional adjacent-bar overlap proof is limited to glyph paint with one
+independently claimed owner in touching consecutive fences of the same
+staff group. The receiving cell may account for the foreign paint but may
+not borrow the musical event. Separate replay confirmation is required.
+Cross-bar paths still require independent spanning evidence.
+
 ## Explicit group evidence
 
 A tuplet has a written value and an elapsed duration. The `TupletGroup`

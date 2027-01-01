@@ -32,7 +32,7 @@ class SpanCrossingRead:
 
 
 def propose_annotation_spans(scopes,staves,glyphs,paths,*,document,page,
-                             text_font_objects=(),slash_keys=(),strokes=(),dynamic_matches=()):
+                             text_font_objects=(),slash_keys=(),strokes=(),dynamic_matches=(),chord_accidental_keys=None):
     """Search contiguous same-part lanes without clipping at a barline.
 
     Only bounded, positive hairpin and chord/dynamic label geometries
@@ -94,7 +94,7 @@ def propose_annotation_spans(scopes,staves,glyphs,paths,*,document,page,
                     h=filled_hairpin(p,spacing=spacing,region=region)
                     if h:add('hairpin',(f'paint:{h.operation_id}',),h.box)
                 kw=dict(document=document,page=page,region=region,text_font_objects=text_font_objects)
-                for c in chord_label_candidates(glyphs,**kw,slash_keys=slash_keys):
+                for c in chord_label_candidates(glyphs,**kw,slash_keys=slash_keys,accidental_keys=chord_accidental_keys):
                     add('chord-label',(f'glyph:{i}' for i in c.glyph_ids),c.box)
                 for c in dynamic_label_candidates(glyphs,**kw):
                     add('dynamic-label',(f'glyph:{i}' for i in c.glyph_ids),c.box)

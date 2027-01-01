@@ -174,3 +174,22 @@ class MixedRhythmTests(unittest.TestCase):
         self.assertEqual(screen_slash_rhythm(**a).status,'unique-mixed-slash-candidate')
         a['pitched_read']=replace(a['pitched_read'],events=(events[0],))
         self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-mixed-beam')
+
+class OpenSlashTests(unittest.TestCase):
+    def test_open_slash_requires_positive_family_and_no_flag(self):
+        from smart_music_recognition.native_hybrid import from_slash_candidate,timing_rows
+        a=fixture()
+        # The second source has an open head. The eighth flag still belongs
+        # exclusively to the first, filled head.
+        a['matches'][1].preferred='notehead.slash.open'
+        a['capacity']=F(5,2)
+        a['filled_slash_ids']=(1,)
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-written-slash-family')
+        a['open_slash_ids']=(2,)
+        r=screen_slash_rhythm(**a)
+        self.assertEqual(r.status,'unique-ordinary-slash-candidate')
+        self.assertEqual([(e.duration,e.slash_open) for e in r.events],[(F(1,2),False),(F(2),True)])
+        m=from_slash_candidate('1',a['scope'],r,pitches={},reference='fixture')
+        self.assertTrue(timing_rows(m,F(5,2))[0][1][3].slash_open)
+        a['matches'][0].preferred='notehead.slash.open';a['filled_slash_ids']=();a['open_slash_ids']=(1,2)
+        self.assertEqual(screen_slash_rhythm(**a).status,'unresolved-flag')

@@ -52,3 +52,10 @@ class SlashTests(unittest.TestCase):
         self.assertEqual(r[0].preferred.head_ids,(1,))
         self.assertIsNone(associate_articulations((mark,),(replace(anchors[0],kind='ordinary'),),(staff(),),page=2)[0].preferred)
         with self.assertRaises(ValueError):slash_scope_claims(self.scope,reads,document='different')
+
+    def test_open_slash_has_distinct_width_and_identity(self):
+        mark=gm(7,'notehead.slash.open',(40,20,71,40))
+        reading=self.read(marks=(mark,))[0]
+        self.assertEqual(reading.preferred.stem,'down')
+        self.assertIsNone(self.read(marks=(replace(mark,preferred='notehead.slash'),))[0].preferred)
+        self.assertIsNone(self.read(marks=(replace(mark,box=(40,20,54,40)),))[0].preferred)

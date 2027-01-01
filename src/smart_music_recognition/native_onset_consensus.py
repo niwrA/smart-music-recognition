@@ -52,7 +52,7 @@ def _attacks(measure, capacity, matches):
         if not (e.pitches or e.slash):continue
         g=matches.get(k)
         if (g is None or g.status!='preferred' or g.preferred not in
-                ('notehead.filled','notehead.open','notehead.whole','notehead.slash')
+                ('notehead.filled','notehead.open','notehead.whole','notehead.slash','notehead.slash.open')
                 or g.occurrence.key.document!=measure.document or g.page!=measure.scope.page
                 or g.box is None or not measure.scope.region[0]<=g.box[0]<=measure.scope.region[2]):
             raise ValueError('exact source-owned attack geometry required')

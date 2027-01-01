@@ -10,6 +10,8 @@ from .glyph_evidence import GlyphMatch
 from .native_pitch import NativeSignatureRead, SignatureInterval, read_native_signature
 from .native_rests import RESTS, RestInterval
 from .glyph_relations import EventInterval, SUPPORTED
+from .native_rhythmic_slashes import SLASH_HEADS
+from .native_articulations import ARTICULATIONS
 
 KEYS=frozenset(('accidental.sharp','accidental.flat'))
 
@@ -71,7 +73,7 @@ def propose_continuation_fences(matches,heads,staves,contexts,*,page,boundaries,
         starts=[h.match.box[0] for h in heads if h.position is not None and h.position.staff==c.staff
                 and h.position.measure==0 and h.match.box and h.match.status=='preferred']
         starts.extend(r.mark.box[0] for r in slash_reads if r.preferred and r.preferred.staff==c.staff
-                      and r.preferred.measure==0 and r.mark.box and r.mark.preferred=='notehead.slash'
+                      and r.preferred.measure==0 and r.mark.box and r.mark.preferred in SLASH_HEADS
                       and any(m==r.mark for m in matches))
         starts.extend(l for l,r,m in local if m.preferred in RESTS and m.status=='preferred' and m.box)
         if not starts:continue
@@ -90,7 +92,7 @@ def propose_continuation_fences(matches,heads,staves,contexts,*,page,boundaries,
         # parser. Other known body marks must be genuinely beyond the
         # signature; they are left for event-level matching.
         tail=prefix[len(series):]
-        if any(m.status!='preferred' or m.preferred not in SUPPORTED|{'articulation.accent','articulation.staccato','articulation.tenuto'}
+        if any(m.status!='preferred' or m.preferred not in SUPPORTED|ARTICULATIONS
                or l<last+.15*s for l,r,m in tail):continue
         a=max(sf.left,end+.02*s);b=min(sf.right,last+.08*s)
         if a>=b:continue

@@ -32,6 +32,7 @@ DEFINITIONS = (
     _symbol("notehead.open","notehead","pitch-and-duration-component","Hollow rounded contour",("event","chord","cue"),"hollow-head-hypothesis"),
     _symbol("notehead.whole","notehead","pitch-and-duration-component","Open wider contour; normally no stem",("event","chord"),"hollow-head-hypothesis"),
     _symbol("notehead.slash","notehead","unpitched-written-rhythm","Diagonal rhythmic slash, possibly stemmed; not a pitched head",("event","rhythmic-notation"),"reviewed-native-identity"),
+    _symbol("notehead.slash.open","notehead","unpitched-written-rhythm","Hollow diagonal rhythmic slash, stemmed half-note family",("event","rhythmic-notation"),"reviewed-native-identity"),
     _symbol("stem","rhythm","duration-component","Thin vertical stroke attached to head",("notehead","chord"),"support-only"),
     _symbol("flag.eighth","rhythm","duration-component","One curved appendage at free stem end",("stem",),"bidirectional-stem-hypothesis"),
     _symbol("flag.sixteenth","rhythm","duration-component","Two appendages at free stem end",("stem",)),

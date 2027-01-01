@@ -1,4 +1,4 @@
-"""Conservative source-level attachment of accent, staccato and tenuto.
+"""Conservative source-level attachment of articulations and fermatas.
 
 Identities must be positively supported. Location and scale are separate
 evidence. Search all event groups, including neighboring parts; ambiguity
@@ -9,7 +9,7 @@ from math import isfinite
 from statistics import median
 from .glyph_evidence import GlyphMatch
 
-ARTICULATIONS=frozenset(('articulation.accent','articulation.staccato','articulation.tenuto'))
+ARTICULATIONS=frozenset(('articulation.accent','articulation.staccato','articulation.tenuto','ornament.fermata'))
 
 @dataclass(frozen=True)
 class ArticulationAnchor:
@@ -101,6 +101,8 @@ def associate_articulations(marks,anchors,staves,*,page):
                 if not isfinite(s) or s<=0:raise ValueError('positive staff spacing required')
                 if m.preferred=='articulation.staccato':
                     if not (.12*s<=r-l<=.65*s and .12*s<=b-t<=.65*s and .7<=(r-l)/(b-t)<=1.4):continue
+                elif m.preferred=='ornament.fermata':
+                    if not (1.3*s<=r-l<=3.8*s and .4*s<=b-t<=1.8*s):continue
                 elif not (.35*s<=r-l<=2*s and .08*s<=b-t<=1.5*s):continue
                 x,y,z,d=a.box
                 side='above' if b<=y else 'below' if t>=d else None

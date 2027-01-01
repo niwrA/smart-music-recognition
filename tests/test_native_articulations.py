@@ -49,3 +49,11 @@ class ArticulationTests(unittest.TestCase):
         self.assertEqual(articulation_scope_claims(scope,read,document=DOC),('glyph:2',))
         self.assertEqual(articulation_scope_claims(SimpleNamespace(page=2,staffs=(1,),measure=1),read,document=DOC),())
         with self.assertRaises(ValueError):articulation_scope_claims(scope,read,document='different')
+
+    def test_fermata_positive_identity_and_unique_ownership(self):
+        fermata=gm(7,'ornament.fermata',(4,13,26,22))
+        r=associate_articulations((fermata,),(self.anchor,),self.staves,page=2)
+        self.assertEqual(r[0].preferred.symbol,'ornament.fermata')
+        rival=ArticulationAnchor(2,1,1,(4,),(10,50,20,60),15,(20,25),'up')
+        self.assertIsNone(associate_articulations((fermata,),(self.anchor,rival),self.staves,page=2)[0].preferred)
+        self.assertFalse(associate_articulations((gm(8,'ornament.other',(4,13,26,22)),),(self.anchor,),self.staves,page=2))

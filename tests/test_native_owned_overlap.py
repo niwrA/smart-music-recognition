@@ -98,3 +98,27 @@ class OwnedOverlapTests(unittest.TestCase):
         self.assertEqual(screen(event,read).pitches[0].pitch,Pitch('C',4,0))
         borrowed=replace(event,heads=(replace(h,explicit_accidental='sharp',accidental_sources=(1,)),))
         self.assertEqual(screen(borrowed,read).status,'unresolved-accidental-membership')
+
+    def test_adjacent_bar_glyph_not_spanning_path(self):
+        a=replace(self.a,region=(10,0,90,60))
+        b=replace(a,measure=2,region=(90,0,180,60))
+        ra=replace(self.ra,region=a.region)
+        rb=replace(self.rb,region=b.region)
+        scopes=(a,b);results=((a.id,ra),(b.id,rb))
+        claims={a.id:('glyph:1',),b.id:('glyph:2',)}
+        cs=audit_source_crossings(scopes,results,structural_operation_ids=())
+        self.assertEqual(cs[0].kind,'cross-measure')
+        self.assertFalse(propose_owned_overlaps(scopes,results,cs,claims,rule_members={}))
+        ps=propose_owned_overlaps(scopes,results,cs,claims,rule_members={},allow_adjacent_measure=True)
+        self.assertEqual(len(ps),1)
+        rb2=replace(rb,accounted=('op:1','op:2'),audit=self.audit,differing_pixels=0)
+        read=confirm_owned_overlaps(scopes,((a.id,ra),(b.id,rb2)),cs,ps)
+        self.assertEqual(foreign_overlap_members(b,rb2,read),{'glyph:1'})
+        path=replace(self.atom,kind='path',members=('paint:1',))
+        res=((a.id,replace(ra,inventory=(path,))),(b.id,replace(rb,inventory=(path,self.local))))
+        self.assertFalse(propose_owned_overlaps(scopes,res,cs,{a.id:('paint:1',),b.id:('glyph:2',)},
+                          rule_members={},allow_adjacent_measure=True))
+        far=replace(b,measure=3)
+        fcs=audit_source_crossings((a,far),((a.id,ra),(far.id,rb)),structural_operation_ids=())
+        self.assertFalse(propose_owned_overlaps((a,far),((a.id,ra),(far.id,rb)),fcs,
+                         {a.id:('glyph:1',),far.id:('glyph:2',)},rule_members={},allow_adjacent_measure=True))

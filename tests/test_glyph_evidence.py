@@ -144,3 +144,15 @@ class GlyphAdapterTests(unittest.TestCase):
             self.assertEqual(gs[0].em_height,20)
             self.assertEqual(gs[0].key.document,sha256(p.read_bytes()).hexdigest())
             self.assertEqual(list(read_glyph_pages(p,page_numbers=[2])),[])
+
+class ExplicitOccurrencePartitionTests(unittest.TestCase):
+    def test_same_page_partition_is_disjoint_and_opt_in(self):
+        e=ReviewedGlyph('notehead.filled',occurrence(),10,'fixture')
+        bank=FrozenGlyphProfile(SCOPE,[e])
+        target=occurrence(page=1,id=2)
+        with self.assertRaises(ValueError):bank.match(target,10,scope=SCOPE)
+        r=bank.match_partition(target,10,scope=SCOPE,heldout_occurrences=((1,2),))
+        self.assertEqual(r.preferred,'notehead.filled')
+        self.assertEqual(r.alternatives[0][2:],(1,1))
+        for bad in ((),((1,1),(1,2)),((1,3),),((1,2),(1,2))):
+            with self.assertRaises(ValueError):bank.match_partition(target,10,scope=SCOPE,heldout_occurrences=bad)

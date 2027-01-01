@@ -92,9 +92,9 @@ _CHORD=re.compile(r'[A-G][#♯b♭]?(?:maj|min|dim|aug|sus[24]?|m|M|ø|°|\+|-)?
 _DYNAMIC=re.compile(r'(?:p{1,4}|f{1,4}|mp|mf|sf|sfz|sfp|fp|rfz)\Z')
 
 
-def chord_label_candidates(glyphs,*,document,page,region,text_font_objects,slash_keys=()):
+def chord_label_candidates(glyphs,*,document,page,region,text_font_objects,slash_keys=(),accidental_keys=None):
     return _label_candidates(glyphs,document=document,page=page,region=region,
-        text_font_objects=text_font_objects,slash_keys=slash_keys,pattern=_CHORD,minimum=2,candidate_type=ChordLabelCandidate)
+        text_font_objects=text_font_objects,slash_keys=slash_keys,pattern=_CHORD,minimum=2,candidate_type=ChordLabelCandidate,accidental_keys=accidental_keys)
 
 
 def dynamic_label_candidates(glyphs,*,document,page,region,text_font_objects):
@@ -138,18 +138,22 @@ def embedded_dynamic_candidates(matches,*,document,page,region,spacing):
     return tuple(out)
 
 
-def _label_candidates(glyphs,*,document,page,region,text_font_objects,slash_keys,pattern,minimum,candidate_type):
+def _label_candidates(glyphs,*,document,page,region,text_font_objects,slash_keys,pattern,minimum,candidate_type,accidental_keys=None):
     """Read contiguous text in an explicitly fenced annotation lane.
 
     Only document-local text font objects and independently identified
     slash glyph keys are admitted. An unrecognized intervening glyph blocks
     the label, rather than disappearing from the string.
     """
-    glyphs=tuple(glyphs);font_ids=set(text_font_objects);slashes=set(slash_keys)
+    glyphs=tuple(glyphs);font_ids=set(text_font_objects);slashes=set(slash_keys);accidentals=dict(accidental_keys or {})
     if any(g.key.document!=document or g.page!=page for g in glyphs):
         raise ValueError('one exact source document and page required')
     if any(not isinstance(k,GlyphKey) or k.document!=document for k in slashes):
         raise ValueError('slash identity must belong to this document')
+    if (any(not isinstance(k,GlyphKey) or k.document!=document or v not in ('♭','♯')
+            for k,v in accidentals.items()) or set(accidentals)&slashes
+            or any(k.font_object in font_ids for k in accidentals)):
+        raise ValueError('distinct reviewed chord-accidental identities required')
     def touches(g):
         b=g.outline_box
         if b is None:return region[0]<=g.origin[0]<=region[2] and region[1]<=g.origin[1]<=region[3]
@@ -174,6 +178,7 @@ def _label_candidates(glyphs,*,document,page,region,text_font_objects,slash_keys
             chars=[]
             for g in group:
                 if g.key in slashes:chars.append('/')
+                elif g.key in accidentals:chars.append(accidentals[g.key])
                 elif g.key.font_object in font_ids and g.unicode_hint is not None and len(g.unicode_hint)==1:chars.append(g.unicode_hint)
                 else:break
             else:

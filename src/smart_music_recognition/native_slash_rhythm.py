@@ -10,6 +10,8 @@ RESTS = {'rest.half': Fraction(2), 'rest.quarter': Fraction(1),
          'rest.thirty_second': Fraction(1, 8)}
 DOT = 'dot.augmentation'
 SLASH = 'notehead.slash'
+OPEN_SLASH = 'notehead.slash.open'
+from .native_rhythmic_slashes import SLASH_HEADS
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,7 @@ class SlashDuration:
     whole_measure_rest: bool = False
     direction: str | None = None
     native: object | None = None  # pitched NativeEvent; never synthesized from a slash
+    slash_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -38,12 +41,12 @@ class SlashRhythmScreen:
 
 def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
                         spacing, capacity, rule_members, filled_slash_ids,
-                        nonrhythmic_members=(), annotation_labels=(), rest_read=None, pitched_read=None, reference):
+                        nonrhythmic_members=(), annotation_labels=(), rest_read=None, pitched_read=None, open_slash_ids=(), reference):
     """Test an ordinary, undotted slash/rest measure, one voice per staff.
 
     ``reads`` are native rhythmic slash placements. ``rule_members`` are
     independently aligned rule-to-paint aliases from the replay reader.
-    Filled slash IDs must be separately reviewed as the filled written family.
+    Filled and open slash IDs must be independently reviewed as distinct written families.
     Other glyph members must have an independently reviewed nonrhythmic role;
     unknown glyph identities and all rhythmic alternatives block that role.
     The entire region must be replayed, not only the slash head boxes.
@@ -111,10 +114,11 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
             if rhythmic(m.preferred) and key in excluded:
                 return no('rhythmic-source-excluded')
     local = [r for r in reads if f'glyph:{r.mark.operation_id}' in members]
-    heads = {k for k,m in glyphs.items() if k in members and m.preferred == SLASH}
+    heads = {k for k,m in glyphs.items() if k in members and m.preferred in SLASH_HEADS}
     if not local or len(local) != len(heads) or {f'glyph:{r.mark.operation_id}' for r in local} != heads:
         return no('unresolved-slash-membership')
-    if {int(k.split(':')[1]) for k in heads} != set(filled_slash_ids):
+    if ({int(k.split(':')[1]) for k in heads if glyphs[k].preferred==SLASH} != set(filled_slash_ids)
+            or {int(k.split(':')[1]) for k in heads if glyphs[k].preferred==OPEN_SLASH} != set(open_slash_ids)):
         return no('unresolved-written-slash-family')
     claims = set(heads); placed = []
     for r in local:
@@ -208,7 +212,7 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
             if (l-.25*spacing <= x <= r+.25*spacing and t-.25*spacing <= y <= b+.25*spacing
                     and abs(ox-x)<=.22*spacing and abs(oy-y)<=.30*spacing and inward>=.6*spacing):
                 eligible.append(head.operation_id)
-        if len(eligible)!=1 or eligible[0] in assigned:
+        if len(eligible)!=1 or eligible[0] in assigned or eligible[0] in set(open_slash_ids):
             return no('unresolved-flag')
         assigned[eligible[0]]=m; claims.add(key)
     rest_marks = {k:m for k,m in glyphs.items() if k in members and m.preferred in RESTS.keys()|{'rest.whole'}}
@@ -282,9 +286,10 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
                 events.append(SlashDuration(None,None,cursor,d,None,replay.document,scope.page,scope.id,rid,staff,whole))
             else:
                 flag=assigned.get(m.operation_id)
-                d=FLAGS[flag.preferred] if flag else Fraction(1)
+                is_open=m.preferred==OPEN_SLASH
+                d=Fraction(2) if is_open else FLAGS[flag.preferred] if flag else Fraction(1)
                 events.append(SlashDuration(m.operation_id,p.stem,cursor,d,flag.operation_id if flag else None,
-                                            replay.document,scope.page,scope.id,staff=staff,direction=p.direction))
+                                            replay.document,scope.page,scope.id,staff=staff,direction=p.direction,slash_open=is_open))
                 points.append((staff,cursor,x))
             cursor+=d
         if cursor!=cap:return no('meter-mismatch')

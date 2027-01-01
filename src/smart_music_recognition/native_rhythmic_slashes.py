@@ -8,6 +8,8 @@ from dataclasses import dataclass, replace
 from math import isfinite
 from .glyph_evidence import GlyphMatch
 
+SLASH_HEADS=frozenset(('notehead.slash','notehead.slash.open'))
+
 
 @dataclass(frozen=True)
 class SlashPlacement:
@@ -48,7 +50,7 @@ def read_native_slashes(matches, rules, scopes, staves, *, page, document, occup
     forbidden=set(occupied_stems)|{r for s in scopes for r in s.structural_rules}
     out=[]
     for m in matches:
-        if m.preferred!='notehead.slash':continue
+        if m.preferred not in SLASH_HEADS:continue
         candidates=[]
         if m.status=='preferred' and m.box is not None:
             l,t,r,b=m.box;cx=(l+r)/2;cy=(t+b)/2
@@ -56,7 +58,8 @@ def read_native_slashes(matches, rules, scopes, staves, *, page, document, occup
                 if not (scope.region[0]<=l<r<=scope.region[2] and scope.region[1]<=t<b<=scope.region[3]):continue
                 for i in scope.staffs:
                     sf=staves[i];s=sf.spacing
-                    if not (.7*s<=r-l<=2.4*s and 1.1*s<=b-t<=3*s
+                    min_width,max_width=(2.0,3.8) if m.preferred=='notehead.slash.open' else (.7,2.4)
+                    if not (min_width*s<=r-l<=max_width*s and 1.1*s<=b-t<=3*s
                             and abs(cy-(sf.top+sf.bottom)/2)<=.25*s
                             and sf.left<=l<r<=sf.right
                             and scope.region[0]+.1*s<l<r<scope.region[2]-.1*s):continue

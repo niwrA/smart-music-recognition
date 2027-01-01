@@ -84,3 +84,14 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual(performance_label_candidates(gs,**(kw|{'region':(0,10,23,30)})),())
 
 if __name__=='__main__':unittest.main()
+
+class EmbeddedChordAccidentalsTests(unittest.TestCase):
+    def test_reviewed_chord_accidental_not_unicode_inference(self):
+        gs=[glyph(1,'B',10),glyph(2,'\ue000',14,2),glyph(3,'7',18)]
+        kw=dict(document=D,page=1,region=(0,10,40,30),text_font_objects=(1,))
+        self.assertEqual(chord_label_candidates(gs,**kw),())
+        got=chord_label_candidates(gs,**kw,accidental_keys={gs[1].key:'♭'})
+        self.assertEqual((got[0].label,got[0].glyph_ids),('B♭7',(1,2,3)))
+        self.assertFalse(chord_label_candidates(gs+[glyph(4,'z',22)],**kw,accidental_keys={gs[1].key:'♭'}))
+        for bad in ({gs[1].key:'x'},{gs[0].key:'♭'},{GlyphKey('f'*64,2,2):'♭'}):
+            with self.assertRaises(ValueError):chord_label_candidates(gs,**kw,accidental_keys=bad)

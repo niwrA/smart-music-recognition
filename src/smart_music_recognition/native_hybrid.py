@@ -26,6 +26,7 @@ class HybridEvent:
     stem: str | None = None
     whole_rest: bool = False
     voice: int = 1  # staff-local, one or two independently complete voices
+    slash_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -85,9 +86,11 @@ def from_slash_candidate(number, scope, rhythm, *, pitches, reference):
                 raise ValueError('pitched source conflicts with screened event')
             out=_pitched(n,e.duration,pitches); used.update(n.head_ids)
         elif e.head is not None:
-            if e.rest is not None or e.direction not in ('up','down') or not e.stem:
+            if (e.rest is not None or e.direction not in ('up','down') or not e.stem
+                    or e.slash_open and (e.flag is not None or e.duration!=F(2))
+                    or not e.slash_open and e.duration==F(2)):
                 raise ValueError('invalid slash source')
-            out=HybridEvent(e.staff,(e.head,)+((e.flag,) if e.flag is not None else ()),e.duration,slash=True,stem=e.direction)
+            out=HybridEvent(e.staff,(e.head,)+((e.flag,) if e.flag is not None else ()),e.duration,slash=True,stem=e.direction,slash_open=e.slash_open)
         elif e.rest is not None:
             out=HybridEvent(e.staff,(e.rest,),e.duration,whole_rest=e.whole_measure_rest)
         else:raise ValueError('unidentified source event')
@@ -144,7 +147,8 @@ def timing_rows(m,capacity):
                 or any(p.letter not in tuple('ABCDEFG') or type(p.alter) is not int or type(p.octave) is not int for p in e.pitches)
                 or any(a not in (None,'sharp','flat','natural','double_sharp','double_flat') for a in e.accidentals)
                 or any(a is not None and {'sharp':1,'flat':-1,'natural':0,'double_sharp':2,'double_flat':-2}[a]!=p.alter for a,p in zip(e.accidentals,e.pitches))
-                or (e.slash and e.written not in (F(1),F(1,2),F(1,4),F(1,8)))):
+                or type(e.slash_open) is not bool or (e.slash_open and (not e.slash or e.written!=F(2)))
+                or (e.slash and not e.slash_open and e.written not in (F(1),F(1,2),F(1,4),F(1,8)))):
             raise ValueError('invalid or reused physical source event')
         source.update(e.glyphs)
         if not e.whole_rest:_written(e.written)
@@ -245,7 +249,7 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
                     if g:
                         t,index=g;q=_sub(n,'time-modification');_sub(q,'actual-notes',t.actual);_sub(q,'normal-notes',t.normal)
                         if t.unit is not None:_sub(q,'normal-type',TYPES[t.unit])
-                    if e.slash:_sub(n,'stem',e.stem);_sub(n,'notehead','slash',filled='yes')
+                    if e.slash:_sub(n,'stem',e.stem);_sub(n,'notehead','slash',filled='no' if e.slash_open else 'yes')
                     _sub(n,'staff',i)
                     if g and not k and index in (0,len(t.glyphs)-1):
                         _sub(_sub(n,'notations'),'tuplet',type='start' if index==0 else 'stop',number=str(e.voice),**({'bracket':'yes' if t.bracket else 'no'} if index==0 else {}))
@@ -310,7 +314,7 @@ def verify_hybrid_xml(xml,parts):
                 ps=None if pitch is None else (pitch.findtext('step'),int(pitch.findtext('alter','0')),int(pitch.findtext('octave')),n.findtext('accidental'))
                 if slash is not None:
                     display=staff_pitch(p.clefs[staff-1],4)
-                    if (head is None or head.text!='slash' or head.get('filled')!='yes' or stem not in ('up','down') or n.get('dynamics')!='0'
+                    if (head is None or head.text!='slash' or head.get('filled') not in ('yes','no') or (head.get('filled')=='no')!=(written==F(2)) or stem not in ('up','down') or n.get('dynamics')!='0'
                             or slash.findtext('display-step')!=display.letter or slash.findtext('display-octave')!=str(display.octave)):
                         raise ValueError('serialized slash semantics differs')
                 elif head is not None or stem is not None or n.get('dynamics') is not None:raise ValueError('unintended slash semantics')

@@ -258,6 +258,26 @@ class FrozenGlyphProfile:
     def match(self,occurrence,spacing,*,scope):
         if scope!=self.scope or occurrence.key.document!=self.document or occurrence.page<=self.training_through:
             raise ValueError("target must follow training in same scope and exact PDF")
+        return self._match_identity(occurrence,spacing)
+
+    def match_partition(self,occurrence,spacing,*,scope,heldout_occurrences):
+        """Apply reviewed identities to an explicitly disjoint occurrence partition.
+
+        This permits a same-page application after a human has reviewed a
+        symbol that first appears late in a document. It is not a later-page
+        holdout, and callers must report the partition separately.
+        """
+        heldout=tuple(heldout_occurrences)
+        training={(e.occurrence.page,e.occurrence.operation_id) for e in self.examples}
+        if (scope!=self.scope or occurrence.key.document!=self.document
+                or not heldout
+                or any(not isinstance(k,tuple) or len(k)!=2 or any(type(i) is not int or i<1 for i in k) for k in heldout)
+                or len(set(heldout))!=len(heldout) or training.intersection(heldout)
+                or (occurrence.page,occurrence.operation_id) not in heldout):
+            raise ValueError("explicit disjoint same-document occurrence partition required")
+        return self._match_identity(occurrence,spacing)
+
+    def _match_identity(self,occurrence,spacing):
         if not isfinite(spacing) or spacing<=0:raise ValueError("positive staff spacing required")
         candidates=[]
         for e in self._bank.get(occurrence.key,()):

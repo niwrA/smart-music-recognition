@@ -37,17 +37,29 @@ def _observed(c, by, rs):
     ids=tuple(sorted(i for i,_ in found))
     if (ids!=tuple(sorted(c.scope_ids)) or len(ids)<2
             or len({o for _,o in found})!=1
-            or tuple(sorted({by[i].part_id for i in ids}))!=c.part_ids
-            or len(c.part_ids)<2 or c.kind!='cross-part'):
+            or tuple(sorted({by[i].part_id for i in ids}))!=c.part_ids):
         return None
+    if c.kind=='cross-part':
+        if len(c.part_ids)<2:return None
+    elif c.kind=='cross-measure':
+        # Only immediate neighboring bars of the same physical staff
+        # group. Shared spanning marks still need a separate span proof.
+        if len(ids)!=2 or len(c.part_ids)!=1 or found[0][1].kind!='text':return None
+        a,b=sorted((by[i] for i in ids),key=lambda s:s.measure)
+        if (a.system!=b.system or a.staffs!=b.staffs or b.measure!=a.measure+1
+                or a.region[1]!=b.region[1] or a.region[3]!=b.region[3]
+                or abs(a.region[2]-b.region[0])>1e-6):return None
+    else:return None
     return found[0][1]
 
 
-def propose_owned_overlaps(scopes, results, crossings, claims, *, rule_members):
+def propose_owned_overlaps(scopes, results, crossings, claims, *, rule_members, allow_adjacent_measure=False):
     """Propose only complete atomic operations with one positive independent owner.
 
     Claims must come from local event/symbol evidence, not regional inclusion,
-    spanning annotations, or the reference transcription. No new visual
+    spanning annotations, or the reference transcription. Optional adjacent-bar
+    handling is limited to text/glyph paint with an exclusive local owner;
+    cross-bar paths still need separate spanning evidence. No new visual
     evidence is inferred until a second exact replay confirms the proposal.
     """
     by,rs=_page(scopes,results)
@@ -59,8 +71,10 @@ def propose_owned_overlaps(scopes, results, crossings, claims, *, rule_members):
         for m in ms:owners.setdefault(canonical(m),set()).add(i)
     out=[]
     for c in crossings:
+        if c.kind=='cross-measure' and not allow_adjacent_measure:continue
         atom=_observed(c,by,rs)
         if (atom is None or atom.kind not in ('text','path') or not atom.members
+                or (c.kind=='cross-measure' and atom.kind!='text')
                 or len(set(atom.members))!=len(atom.members) or set(atom.members)&structural):continue
         if any(not m.startswith(('glyph:','paint:')) for m in atom.members):continue
         os={frozenset(owners.get(m,())) for m in atom.members}

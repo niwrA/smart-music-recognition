@@ -14,6 +14,7 @@ from .native_events import (NativeEvent,apply_native_rhythm_coverage,
 from .native_rests import RESTS,resolve_whole_measure_rest
 from .vector_notes import HEADS
 from .glyph_relations import FLAGS,DOT
+from .native_rhythmic_slashes import SLASH_HEADS
 
 RHYTHMIC_GLYPHS=HEADS|RESTS|FLAGS|{DOT}
 
@@ -42,8 +43,8 @@ def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacit
         return 'unresolved-visual',()
     foreign=foreign_overlap_members(scope,replay,owned_overlaps)
     ids={int(m.split(':')[1]) for op in replay.inventory for m in op.members if m.startswith('glyph:') and m not in foreign}
-    if any(m.operation_id in ids and (m.preferred=='notehead.slash' or
-           any(a[0]=='notehead.slash' for a in m.alternatives)) for m in matches):
+    if any(m.operation_id in ids and (m.preferred in SLASH_HEADS or
+           any(a[0] in SLASH_HEADS for a in m.alternatives)) for m in matches):
         return 'unsupported-rhythmic-slash',()
     tuplets={m.operation_id for m in matches if m.operation_id in ids and
              ((m.preferred or '').startswith('tuplet.') or any(a[0].startswith('tuplet.') for a in m.alternatives))}
