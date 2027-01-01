@@ -6,7 +6,7 @@ templates, musical passages or a claim that every type has a detector.
 from dataclasses import dataclass
 from types import MappingProxyType
 
-DICTIONARY_VERSION = "1.7"
+DICTIONARY_VERSION = "1.8"
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,8 @@ DEFINITIONS = (
     _symbol("barline.single","structure","measure-boundary","Vertical stroke spanning staff; distinguish stems",("measure-boundary",),"geometry-hypothesis"),
     _symbol("barline.double","structure","section-boundary","Two adjacent vertical strokes",("measure-boundary",)),
     _symbol("barline.repeat","structure","repeat-boundary","Paired dots beside vertical strokes",("measure-boundary",)),
+    _symbol("structure.bracket.top","structure","system-group-endpoint","Engraved upper bracket tip adjoining vertical group shaft",("system-opening","group-bracket"),"reviewed-native-identity"),
+    _symbol("structure.bracket.bottom","structure","system-group-endpoint","Engraved lower bracket tip adjoining vertical group shaft",("system-opening","group-bracket"),"reviewed-native-identity"),
     _symbol("ledger.line","structure","pitch-reference","Short horizontal stroke beyond staff",("notehead",),"ledger-chain-hypothesis"),
     _symbol("tie","connection","sustain","Arc between same-pitch events",("notehead","next-event"),"arc-identity-alternative"),
     _symbol("slur","connection","phrasing","Arc spanning events; compare tie alternatives",("multiple-events",),"arc-identity-alternative"),

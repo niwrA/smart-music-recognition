@@ -14,7 +14,10 @@ against independently obtained ordinary note-group anchors. It abstains
 on ambiguous attachments, competing baselines or font roles, and requires
 multiple aligned tokens. Physical measure ownership is retained. A
 hyphen is attributed only when it has supported tokens on both sides
-and a unique containing measure. A hyphen at the edge of a system or next
+and a unique containing measure. Consecutive repeated hyphen glyphs are
+retained as one inter-syllable relation, with each distinct glyph assigned
+to its own containing measure. If any glyph in the run has uncertain
+placement, the entire separator relation remains unresolved. A hyphen at the edge of a system or next
 to unresolved text stays unexplained.
 
 `lyric_scope_claims` provides source glyph claim candidates for exact

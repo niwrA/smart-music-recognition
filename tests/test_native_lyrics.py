@@ -80,3 +80,25 @@ class NativeLyricTests(unittest.TestCase):
         self.assertEqual([s.glyph_id for s in ss],[3,5])
         ts,_=self.read(gs=gs,anchors=anchors[:-1])
         self.assertEqual([t.syllabic for t in ts],[None,'begin','middle',None])
+
+    def test_repeated_separator_glyphs_and_exclusive_scopes(self):
+        gs=(glyph(1,'a',5),glyph(2,'-',25),glyph(3,'-',35),
+            glyph(4,'-',55),glyph(5,'b',75))
+        anchors=(anchor(20,7.5),anchor(21,77.5,1))
+        ts,ss=self.read(gs=gs,anchors=anchors)
+        self.assertEqual(len(ts),2)
+        self.assertEqual([(s.glyph_id,s.left_heads,s.right_heads) for s in ss],
+                         [(2,(20,),(21,)),(3,(20,),(21,)),(4,(20,),(21,))])
+        self.assertEqual(lyric_scope_claims(self.scopes[0],(ts,ss),document=DOC),
+                         ('glyph:1','glyph:2','glyph:3'))
+        self.assertEqual(lyric_scope_claims(self.scopes[1],(ts,ss),document=DOC),
+                         ('glyph:4','glyph:5'))
+
+    def test_repeated_separator_refuses_partial_or_overlapping_run(self):
+        gs=(glyph(1,'a',5),glyph(2,'-',25),glyph(3,'-',48),glyph(4,'b',75))
+        anchors=(anchor(20,7.5),anchor(21,77.5,1))
+        ts,ss=self.read(gs=gs,anchors=anchors)
+        self.assertEqual(len(ts),2)
+        self.assertEqual(ss,())
+        ts,ss=self.read(gs=(gs[0],gs[1],glyph(3,'-',27),gs[3]),anchors=anchors)
+        self.assertEqual(ss,())

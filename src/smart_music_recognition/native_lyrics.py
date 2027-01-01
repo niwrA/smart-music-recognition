@@ -105,9 +105,14 @@ def read_native_lyrics(profile, glyphs, scopes, staves, anchors, *, page, docume
         lane.sort(key=lambda g: g.origin[0])
         groups = []
         for g in lane:
-            if (not groups or g.unicode_hint == '-'
-                    or groups[-1][-1].unicode_hint == '-'
-                    or g.outline_box[0]-groups[-1][-1].outline_box[2] > .25*g.em_height):
+            previous = groups[-1][-1] if groups else None
+            if previous is not None and g.unicode_hint == previous.unicode_hint == '-':
+                # Engravers repeat a separator over a long inter-syllable
+                # gap. Preserve every physical glyph as a single relation.
+                groups[-1].append(g)
+            elif (previous is None or g.unicode_hint == '-'
+                    or previous.unicode_hint == '-'
+                    or g.outline_box[0]-previous.outline_box[2] > .25*g.em_height):
                 groups.append([g])
             else:
                 groups[-1].append(g)
@@ -139,20 +144,28 @@ def read_native_lyrics(profile, glyphs, scopes, staves, anchors, *, page, docume
             continue
         linked = set()
         for j in range(1, len(groups)-1):
-            if (len(groups[j]) != 1 or groups[j][0].unicode_hint != '-'
+            if (any(g.unicode_hint != '-' for g in groups[j])
                     or j-1 not in found or j+1 not in found):
                 continue
-            g = groups[j][0]
             a, b = found[j-1], found[j+1]
-            box = g.outline_box
-            if not a.box[2] <= box[0] <= box[2] <= b.box[0]:
-                continue
-            owners = [s for s in ss if s.id in (a.scope_id,b.scope_id)
-                      and s.region[0] <= box[0] <= box[2] <= s.region[2]
-                      and s.region[1] <= box[1] <= box[3] <= s.region[3]]
-            if len(owners) == 1:
-                separators.append(LyricSeparator(page,document,owners[0].id,
+            proposed = []
+            cursor = a.box[2]
+            for g in groups[j]:
+                box = g.outline_box
+                # Each literal hyphen must be distinct, between the
+                # adjacent attached text groups, and in an exact scope.
+                if not cursor <= box[0] < box[2] <= b.box[0]:
+                    break
+                owners = [s for s in ss if s.id in (a.scope_id,b.scope_id)
+                          and s.region[0] <= box[0] <= box[2] <= s.region[2]
+                          and s.region[1] <= box[1] <= box[3] <= s.region[3]]
+                if len(owners) != 1:
+                    break
+                proposed.append(LyricSeparator(page,document,owners[0].id,
                                   g.operation_id,a.head_ids,b.head_ids))
+                cursor = box[2]
+            if len(proposed) == len(groups[j]):
+                separators.extend(proposed)
                 linked.add(j)
         # Only classify syllabification when both neighboring group relations
         # are observed. Missing or unresolved text at either end is unknown.

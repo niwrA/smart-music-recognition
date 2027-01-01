@@ -85,3 +85,16 @@ Local authorized score tests:
 These are layout and candidate-inventory comparisons against another OMR
 export, not proof of complete recognition accuracy. No score excerpt,
 reference XML, derived score image, or private input is committed.
+
+## Engraved group bracket endpoints
+
+The experimental `native_group_brackets` reader recognizes positively
+reviewed upper and lower tip glyphs only when their physical envelopes
+meet a unique vertical bracket shaft and align with actual staff endpoints
+at the system opening. The shaft must be outside the staff body, with
+bounded width and exact vertical attachment. The reader rejects missing,
+competing or misplaced tips and strokes. A bracket can span multiple
+separately owned instruments: it does not change established part labels,
+staff bindings or voice assignments. Only visible tip glyphs are claimed
+in their endpoint staffs' first measure scopes for exact regional replay.
+No shaft or other opening ink is silently cleared.
