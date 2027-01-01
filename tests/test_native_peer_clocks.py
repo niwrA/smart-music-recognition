@@ -13,9 +13,9 @@ from smart_music_recognition.native_tuplets import BracketPlacement
 from smart_music_recognition.native_peer_clocks import review_timing_from_page
 
 
-def fixture(*, tuplet=False, opposite=False):
+def fixture(*, tuplet=False, opposite=False, multistaff=False):
     scopes=[]; regions=[]; matches=[]; notes=[]; rests=[]; placements=[]; bindings=[]
-    for i, part in enumerate(('T','P','Q')):
+    for i, part in enumerate(('T','P1','P2','Q') if multistaff else ('T','P','Q')):
         y=i*100; start=100*i+1; peer=i>0
         s=MeasureScope(2,0,part,(i,),0,(0,y,140,y+100),(),('barline',))
         scopes.append(s);bindings.append(StaffBinding(2,0,i,part,1,'original instrument layout'))
@@ -59,6 +59,15 @@ def fixture(*, tuplet=False, opposite=False):
         audit=CoverageAudit('complete-mask-candidate' if peer else 'unresolved',0 if peer else 8,0,(),() if peer else ('target-opaque',),'independent fixture replay')
         accounted=tuple(op.id for op in ops if op.id!='target-opaque')
         regions.append((s.id,RegionReplay(DOC,2,s.region,3,tuple(ops),accounted,audit,0,1,tuple(stems))))
+    if multistaff:
+        left,right=scopes[1:3]; s=replace(left,part_id='P',staffs=(1,2),region=(0,100,140,300))
+        _,a=regions[1]; _,b=regions[2]
+        # The structural bar is one physical source, even in a two-staff part.
+        merged=replace(a,region=s.region,inventory=a.inventory+b.inventory[1:],
+                       accounted=a.accounted+b.accounted[1:],accounted_rules=a.accounted_rules+b.accounted_rules)
+        scopes[1:3]=[s];regions[1:3]=[(s.id,merged)]
+        bindings[1:3]=[replace(bindings[1],part_id='P'),replace(bindings[2],part_id='P',part_staff=2)]
+        placements=[replace(p,scope_id=s.id) if p.scope_id in (left.id,right.id) else p for p in placements]
     return dict(target_scope=scopes[0],scopes=tuple(scopes),results=tuple(regions),ownership=StaffOwnership(tuple(bindings)),
                 event_read=NativeEventRead(2,tuple(notes),(),(),()),rest_read=NativeRestRead(2,tuple(rests)),matches=tuple(matches),placements=tuple(placements),
                 capacity=F(2) if tuplet else F(5,2),spacing=10,rule_members={'barline':'paint:999'},reference='original synthetic source')
@@ -87,6 +96,36 @@ class IndependentPeerClockTests(unittest.TestCase):
         self.assertEqual(r.target.screen.paths[r.review.preferred_index].elapsed,(F(1,3),F(1,3),F(1,3),F(1)))
         self.assertTrue(all(p.clock.screen.paths[0].groups[0].normal==2 for p in r.peers))
         self.assertTrue(all(p.clock.screen.events[0].rest_id for p in r.peers))
+
+    def test_complete_multistaff_peer_is_one_independent_vote(self):
+        a=fixture(multistaff=True)
+        r=review_timing_from_page(**a)
+        self.assertEqual(r.status,'conditional-peer-preference')
+        self.assertEqual(tuple(s.staff for s in r.peers[0].clock.screens),(1,2))
+        self.assertTrue(all(len({p for p,_ in e.peers})==2 for e in r.review.audits[r.review.preferred_index]))
+        # Remove Q wholly from the layout and source inventory: two staffs
+        # of P must never become two independent instrument votes.
+        q=a['scopes'][-1]; staff=q.staffs[0]
+        a.update(scopes=a['scopes'][:-1],results=a['results'][:-1],
+                 ownership=StaffOwnership(tuple(b for b in a['ownership'].bindings if b.staff!=staff)))
+        r=review_timing_from_page(**a)
+        self.assertEqual(r.status,'unresolved');self.assertIsNone(r.review.preferred_index)
+        self.assertEqual(len([p for p in r.peers if p.clock]),1)
+
+    def test_incomplete_or_conflicting_multistaff_part_abstains(self):
+        r=review_timing_from_page(**fixture(multistaff=True,opposite=True))
+        self.assertEqual(r.status,'unresolved');self.assertIsNone(r.review.preferred_index)
+        self.assertIsNone(r.peers[0].clock)
+        a=fixture(multistaff=True)
+        a['event_read']=replace(a['event_read'],events=tuple(e for e in a['event_read'].events if e.staff!=2))
+        r=review_timing_from_page(**a)
+        self.assertEqual(r.status,'unresolved');self.assertIsNone(r.peers[0].clock)
+
+    def test_multistaff_tuplets_remain_independent_within_part(self):
+        r=review_timing_from_page(**fixture(multistaff=True,tuplet=True))
+        self.assertEqual(r.status,'conditional-peer-preference')
+        self.assertEqual(tuple(s.staff for s in r.peers[0].clock.screens),(1,2))
+        self.assertTrue(all(s.paths[0].groups[0].normal==2 for s in r.peers[0].clock.screens))
 
     def test_contradictory_independent_peers_abstain(self):
         r=review_timing_from_page(**fixture(opposite=True))

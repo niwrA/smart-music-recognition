@@ -21,6 +21,19 @@ class ScopedTiming:
 
 
 @dataclass(frozen=True)
+class ScopedPartTiming:
+    """One independent part clock with one fully resolved cursor per staff.
+
+    Multiple staves contribute corroboration within one part, never multiple
+    independent votes. Cross-staff/shared-source voices are not supported.
+    """
+    scope: MeasureScope
+    document: str
+    screens: tuple[TupletStaffScreen, ...]
+    basis: str
+
+
+@dataclass(frozen=True)
 class TimingEvidence:
     glyph: int
     onset: F
@@ -110,6 +123,30 @@ def _clocks(row, matches, capacity, *, peer):
     return tuple(clocks),glyphs,paints,stems
 
 
+def _part_clocks(row, matches, capacity, spacing):
+    if (not isinstance(row, ScopedPartTiming) or len(row.scope.staffs) < 2
+            or tuple(s.staff for s in row.screens) != row.scope.staffs):
+        raise ValueError('complete ordered independent part staff clocks required')
+    clock={}; glyphs=set(); paints=set(); stems=set(); points=[]
+    for screen in row.screens:
+        one=ScopedTiming(row.scope,row.document,screen,row.basis)
+        cs,gs,ps,ss=_clocks(one,matches,capacity,peer=True)
+        if glyphs&gs or paints&ps or stems&ss:
+            raise ValueError('independent source ownership across peer staffs required')
+        glyphs.update(gs); paints.update(ps); stems.update(ss)
+        for k,(x,t) in cs[0].items():
+            points.append((screen.staff,x,t));clock[k]=(x,t)
+    # Independently complete staff cursors must also have compatible positive
+    # onset geometry; a staff in a multi-staff part cannot outvote another.
+    for j,(a,x,t) in enumerate(points):
+        for b,y,u in points[j+1:]:
+            if a!=b and ((t==u and abs(x-y)>1.2*spacing)
+                    or (t!=u and abs(x-y)<=.35*spacing)
+                    or (t<u and x-y>.35*spacing) or (t>u and y-x>.35*spacing)):
+                raise ValueError('incompatible independent peer staff onset geometry')
+    return (clock,),glyphs,paints,stems
+
+
 def review_staff_timing(target,peers,matches,*,capacity,spacing,tolerance_spaces=.35,min_parts=2,min_agreements=2,max_candidates=512):
     """Propose one timing only if every rival has positive peer contradictions.
 
@@ -120,7 +157,7 @@ def review_staff_timing(target,peers,matches,*,capacity,spacing,tolerance_spaces
     decide a candidate. All candidate audits remain available to the caller.
     """
     peers=tuple(peers);matches=tuple(matches);cap=F(capacity)
-    if (not isinstance(target,ScopedTiming) or any(not isinstance(p,ScopedTiming) for p in peers)
+    if (not isinstance(target,ScopedTiming) or any(not isinstance(p,(ScopedTiming,ScopedPartTiming)) for p in peers)
             or any(not isinstance(g,GlyphMatch) for g in matches) or len({g.operation_id for g in matches})!=len(matches)
             or cap<=0 or not isfinite(spacing) or spacing<=0 or not 0<tolerance_spaces<=.5
             or type(min_parts) is not int or min_parts<2 or type(min_agreements) is not int or min_agreements<2
@@ -135,15 +172,29 @@ def review_staff_timing(target,peers,matches,*,capacity,spacing,tolerance_spaces
         raise ValueError('distinct parts in one physical bar required')
     staves=set();glyphs=set();paints=set();stems=set();clocks=[]
     for i,r in enumerate(rows):
-        cs,gs,ps,ss=_clocks(r,by,cap,peer=i!=0)
+        if isinstance(r,ScopedPartTiming):
+            cs,gs,ps,ss=_part_clocks(r,by,cap,spacing)
+        else:
+            if i and len(r.scope.staffs)!=1:
+                raise ValueError('partial multi-staff peer clock')
+            cs,gs,ps,ss=_clocks(r,by,cap,peer=i!=0)
         if staves.intersection(r.scope.staffs) or glyphs&gs or paints&ps or stems&ss:
             raise ValueError('independent physical ownership required')
         staves.update(r.scope.staffs);glyphs.update(gs);paints.update(ps);stems.update(ss);clocks.append(cs)
     tol=spacing*tolerance_spaces;anchors=clocks[0][0];evidence={};unknown=[]
     others=[(r.scope.part_id,k,x,t) for r,cs in zip(peers,clocks[1:]) for k,(x,t) in cs[0].items()]
     for k,(x,_) in anchors.items():
-        near=[(p,i,t) for p,i,px,t in others if abs(px-x)<=tol];times={t for _,_,t in near}
-        if len({p for p,_,_ in near})<min_parts or len(times)!=1:unknown.append(k);continue
+        near=[]; competing=False
+        for p,i,px,t in others:
+            if abs(px-x)>tol:continue
+            # A peer attack inside the tolerance of two target events is
+            # not a positive correspondence to either. Preserve abstention
+            # rather than disqualifying a path on ambiguous alignment.
+            if sum(abs(px-ax)<=tol for ax,_ in anchors.values()) != 1:
+                competing=True;continue
+            near.append((p,i,t))
+        times={t for _,_,t in near}
+        if competing or len({p for p,_,_ in near})<min_parts or len(times)!=1:unknown.append(k);continue
         evidence[k]=(next(iter(times)),tuple(sorted((p,i) for p,i,_ in near)))
     audits=tuple(tuple(TimingEvidence(k,clock[k][1],t,ps) for k,(t,ps) in evidence.items()) for clock in clocks[0])
     viable=[i for i,a in enumerate(audits) if all(e.onset==e.peer_onset for e in a)]

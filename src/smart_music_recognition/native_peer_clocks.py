@@ -11,9 +11,11 @@ from math import isfinite
 from .glyph_relations import FLAGS, ACCIDENTALS, DOT
 from .native_measure_scopes import MeasureScope, audit_source_crossings, _scope_replays
 from .native_pdf_inventory import RegionReplay
-from .native_rhythm_screen import RHYTHMIC_GLYPHS, _prepare_scope, screen_native_rhythm
+from .native_rhythm_screen import (RHYTHMIC_GLYPHS, _prepare_scope, screen_native_rhythm,
+                                   screen_native_parallel_staffs)
 from .native_score import StaffOwnership
-from .native_timing_consensus import ScopedTiming, TimingReview, _clocks, review_staff_timing
+from .native_timing_consensus import (ScopedTiming, ScopedPartTiming, TimingReview,
+                                      _clocks, _part_clocks, review_staff_timing)
 from .native_tuplet_screen import (TupletStaffScreen, TupletTiming, _decode,
                                   _prepare_tuplet_scope, screen_native_tuplet_measure)
 from .native_tuplets import BracketPlacement
@@ -23,7 +25,7 @@ from .native_tuplets import BracketPlacement
 class PeerAttempt:
     scope_id: str
     status: str
-    clock: ScopedTiming | None = None
+    clock: ScopedTiming | ScopedPartTiming | None = None
     unexplained_operations: tuple[str, ...] = ()
     source_operations: tuple[str, ...] = ()
 
@@ -54,7 +56,7 @@ def _roles(scope, events, placements, matches, canonical):
             raise ValueError('missing or competing positive glyph role')
         glyphs.add(i)
     for e in events:
-        if ((e.page, e.staff, e.measure) != (scope.page, scope.staffs[0], scope.measure)
+        if ((e.page, e.measure) != (scope.page, scope.measure) or e.staff not in scope.staffs
                 or bool(e.heads) == (e.rest_id is not None)
                 or e.rhythm.conflicts or any(h.accidental_conflict for h in e.heads)):
             raise ValueError('unresolved scoped event role')
@@ -71,7 +73,7 @@ def _roles(scope, events, placements, matches, canonical):
             stems.add(member)
         beams.update(f'paint:{i}' for i in e.rhythm.primary_beams + e.rhythm.secondary_beams)
     for p in placements:
-        if ((p.scope_id, p.staff, p.measure) != (scope.id, scope.staffs[0], scope.measure)
+        if ((p.scope_id, p.measure) != (scope.id, scope.measure) or p.staff not in scope.staffs
                 or type(p.actual) is not int or not 2 <= p.actual <= 9
                 or not p.normal_options or len(set(p.normal_options)) != len(p.normal_options)
                 or any(type(n) is not int or not 1 <= n <= 8 or n == p.actual for n in p.normal_options)
@@ -94,9 +96,9 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     ``scopes`` must be the full independently laid-out page, ``results`` its
     regional paint inventories (which may be incomplete semantically), and
     ``rule_members`` the independent PDF rule-to-paint alias map. Instrument
-    ownership and measure capacity must already be established. Only complete
-    single-staff peer parts are supported; unknown auxiliary ink, crossing
-    operations, multi-staff parts and ambiguous clocks explicitly abstain.
+    ownership and measure capacity must already be established. Single-staff or complete parallel-staff peer parts are supported; all
+    staves must have independent exact cursors, and count as one part.
+    Unknown auxiliary ink, crossing operations and ambiguous clocks abstain.
     No result of a previous consensus can be supplied as a peer clock.
     """
     scopes, results, matches, placements = map(tuple, (scopes, results, matches, placements))
@@ -219,7 +221,6 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         if peer.id == s.id: continue
         sid = peer.id; r = rs[sid]
         def abstain(status, unknown=()): attempts.append(PeerAttempt(sid,status,unexplained_operations=tuple(sorted(unknown))))
-        if len(peer.staffs) != 1: abstain('unsupported-multiple-staves'); continue
         if sid in blocked: abstain('unresolved-crossing'); continue
         if not complete(r):
             abstain('unresolved-visual', {op.id for op in r.inventory}-set(r.accounted)); continue
@@ -228,18 +229,27 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         if placed[sid]:
             out = screen_native_tuplet_measure(peer,r,crossings,event_read,rest_read,matches,placed[sid],spacing=spacing,**kw)
             if not out.unique: abstain(out.status); continue
-            screen = out.staffs[0]
+            screens = out.staffs
+        elif len(peer.staffs)>1:
+            out = screen_native_parallel_staffs(peer,r,crossings,event_read,rest_read,matches,spacing=spacing,**kw)
+            if not out.unique: abstain(out.status); continue
+            screens = tuple(TupletStaffScreen(i,q.events,(TupletTiming(q.durations,q.durations,()),),'unique')
+                            for i,q in out.staffs)
         else:
             out = screen_native_rhythm(peer,r,crossings,event_read,rest_read,matches,**kw)
             if not out.unique: abstain(out.status); continue
-            screen = TupletStaffScreen(peer.staffs[0],out.events,(TupletTiming(out.durations,out.durations,()),),'unique')
+            screens = (TupletStaffScreen(peer.staffs[0],out.events,(TupletTiming(out.durations,out.durations,()),),'unique'),)
         try:
-            roles = local_roles(peer,screen.events)
+            roles = local_roles(peer,tuple(e for screen in screens for e in screen.events))
             peer_unknown = [op.id for op in r.inventory if not op.members or op.kind not in ('path','text')
                             or not set(op.members) <= roles | structural[sid]]
             if peer_unknown: abstain('unresolved-source-role',peer_unknown); continue
-            clock = ScopedTiming(peer,r.document,screen,basis)
-            _clocks(clock,match_by,cap,peer=True)
+            if len(screens)==1:
+                clock = ScopedTiming(peer,r.document,screens[0],basis)
+                _clocks(clock,match_by,cap,peer=True)
+            else:
+                clock = ScopedPartTiming(peer,r.document,screens,basis)
+                _part_clocks(clock,match_by,cap,spacing)
         except ValueError:
             abstain('unresolved-clock-source'); continue
         attempts.append(PeerAttempt(sid,'independent-clock-candidate',clock,source_operations=tuple(sorted(r.accounted))))

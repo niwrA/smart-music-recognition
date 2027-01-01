@@ -50,6 +50,17 @@ class TimingConsensusTests(unittest.TestCase):
         q,qm=lane(2,'Q',reviewed=True,swap=True)
         a=self.run_review(t,(p[0],q),m[:10]+qm)
         self.assertIsNone(a.preferred_index);self.assertIn(3,a.uncorroborated)
+    def test_one_peer_attack_cannot_correspond_to_two_close_target_events(self):
+        t,p,m=self.fixture();event=t.screen.events[2]
+        moved=replace(event,x=38)
+        t=replace(t,screen=replace(t.screen,events=(*t.screen.events[:2],moved,*t.screen.events[3:])))
+        m=tuple(replace(g,box=(38,30,46,38)) if g.operation_id==event.head_ids[0] else g for g in m)
+        r=self.run_review(t,p,m)
+        self.assertEqual(r.status,'unresolved')
+        self.assertIsNone(r.preferred_index)
+        self.assertTrue({2,3} <= set(r.uncorroborated))
+        self.assertTrue(all(not any(e.glyph in (2,3) for e in audit) for audit in r.audits))
+
     def test_truncated_or_nonunique_peer_rejected(self):
         t,p,m=self.fixture()
         for bad in (replace(p[0],screen=replace(p[0].screen,status='truncated')),replace(p[0],basis='')):
