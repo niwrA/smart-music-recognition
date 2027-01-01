@@ -55,6 +55,22 @@ class HybridTests(unittest.TestCase):
         for a,b in (('<actual-notes>3','<actual-notes>4'),('type="start"','type="stop"'),('<notehead filled="yes">slash','<notehead filled="yes">normal'),('<staff>2','<staff>1'),('<duration>6</duration></backup>','<duration>3</duration></backup>'),('<step>C','<step>A')):
             self.assertIn(a,xml)
             with self.assertRaises(ValueError):verify_hybrid_xml(xml.replace(a,b,1),parts)
+    def test_nested_and_context_mutations_are_not_silently_ignored(self):
+        parts,own=fixture();xml=export(parts,own)
+        mutations=((b'<step>C</step>',b'<step>C</step><step>D</step>'),
+                   (b'<rest measure="yes"',b'<rest measure="yes" print-object="no"'),
+                   (b'</attributes>',b'<transpose><chromatic>2</chromatic></transpose></attributes>'),
+                   (b'<sign>G</sign>',b'<sign>G</sign><clef-octave-change>1</clef-octave-change>'),
+                   (b'<duration>6</duration></backup>',b'<duration>6</duration><duration>3</duration></backup>'),
+                   (b'<display-step>',b'<display-step font-size="8">'),
+                   (b'<notehead filled="yes">',b'<notehead filled="yes" parentheses="yes">'),
+                   (b'</part-name>',b'</part-name><score-instrument id="other"><instrument-name>Other</instrument-name></score-instrument>'),
+                   (b'<measure number="1">',b'<measure number="1" implicit="yes">'))
+        for before,after in mutations:
+            with self.subTest(after=after):
+                self.assertIn(before,xml)
+                with self.assertRaises(ValueError):verify_hybrid_xml(xml.replace(before,after,1),parts)
+
     def test_slash_adapter_and_incomplete_timing(self):
         parts,_=fixture();s=parts[0].measures[0].scope
         rows=(SlashDuration(1,'a',F(0),F(1),None,'doc',1,s.id,staff=0,direction='up'),

@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from .native_export import CLEFS, TYPES, _sub
 from .native_score import StaffOwnership, validate_part_measure
 from .native_slash_rhythm import SlashRhythmScreen
-from .native_export_guard import verify_native_mxl
+from .native_export_guard import verify_native_mxl, _shape, _attribute_shape
 from .mxl_container import pack_musicxml
 from .pitch_context import staff_pitch
 from .native_lyrics import LyricToken
@@ -332,17 +332,29 @@ def hybrid_musicxml_bytes(parts,ownership: StaffOwnership,*,measure_numbers,expe
 def verify_hybrid_xml(xml,parts):
     """Independent XML cursor and notation replay; not a renderer or schema check."""
     root=ET.fromstring(xml);parts=tuple(parts);actual=root.findall('part')
-    if (root.tag!='score-partwise' or root.findall('.//midi-instrument') or root.findall('.//instrument')
+    _shape(root, ('identification','part-list')+('part',)*len(parts), ('version',))
+    identification=root.find('identification');_shape(identification, ('miscellaneous',))
+    misc=identification[0];_shape(misc, ('miscellaneous-field',));_shape(misc[0], (), ('name',))
+    if misc[0].get('name')!='recognition-scope':raise ValueError('unexpected generated identification')
+    pl=root.find('part-list');_shape(pl, ('score-part',)*len(parts))
+    for q in pl:
+        _shape(q, ('part-name',), ('id',));_shape(q[0], ())
+    if (root.tag!='score-partwise' or root.get('version')!='4.0' or root.findall('.//midi-instrument') or root.findall('.//instrument')
             or [q.get('id') for q in actual]!=[p.id for p in parts]
             or [(q.get('id'),q.findtext('part-name')) for q in root.findall('part-list/score-part')]!=[(p.id,p.name) for p in parts]):
         raise ValueError('serialized part matrix differs')
     types={k:F(4,2**i) for i,k in enumerate(('whole','half','quarter','eighth','16th','32nd'))}
     for p,part in zip(parts,actual):
         cap=F(4*p.meter[0],p.meter[1]);bars=part.findall('measure');octave=plan_octave_export(p)
+        _shape(part, ('measure',)*len(p.measures), ('id',))
         if [b.get('number') for b in bars]!=[m.number for m in p.measures]:raise ValueError('serialized bar matrix differs')
         for j,(bar,m) in enumerate(zip(bars,p.measures)):
-            a=bar.find('attributes');div=int(a.findtext('divisions','0'))
-            if div<=0 or len(bar.findall('attributes'))!=1:raise ValueError('invalid serialized context')
+            _shape(bar, tuple(c.tag for c in bar), ('number',))
+            a=bar.find('attributes')
+            if a is None or bar[0] is not a or len(bar.findall('attributes'))!=1:raise ValueError('invalid serialized context')
+            _attribute_shape(a,j==0,len(p.clefs))
+            div=int(a.findtext('divisions','0'))
+            if div<=0:raise ValueError('invalid serialized divisions')
             if j==0:
                 if (a.findtext('key/fifths')!=str(p.fifths) or a.findtext('time/beats')!=str(p.meter[0])
                         or a.findtext('time/beat-type')!=str(p.meter[1]) or a.findtext('staves')!=str(len(p.clefs))
@@ -357,6 +369,7 @@ def verify_hybrid_xml(xml,parts):
             voice=staff+(local_voice-1)*len(p.clefs)
             for child in list(bar)[1:]:
                 if child.tag=='backup':
+                    _shape(child, ('duration',));_shape(child[0], ())
                     if cursor!=cap or F(int(child.findtext('duration')),div)!=cap:raise ValueError('invalid backup')
                     cursor=F(0);lane_index+=1;anchor=None
                     if lane_index>=len(lanes):raise ValueError('unexpected serialized voice')
@@ -370,6 +383,7 @@ def verify_hybrid_xml(xml,parts):
                             or child.findtext('staff')!=str(staff) or mark.get('number')!=str(staff)
                             or child.get('placement') not in ('above','below')):
                         raise ValueError('invalid serialized octave direction')
+                    _shape(child.find('staff'), ())
                     directions.append((cursor,OctaveDirection(staff,mark.get('type'),int(mark.get('size')),child.get('placement'))))
                     anchor=None
                     continue
@@ -380,6 +394,18 @@ def verify_hybrid_xml(xml,parts):
                 tags=tuple(c.tag for c in n)
                 if tags!=tuple(t for t in order if t in tags):raise ValueError('unexpected generated hybrid note order or cardinality')
                 if n.attrib!=({'dynamics':'0'} if 'unpitched' in tags else {}):raise ValueError('unsupported generated note attributes')
+                for q in n:
+                    if q.tag in ('notations','lyric','time-modification'):continue
+                    if q.tag=='pitch':
+                        _shape(q, ('step','alter','octave') if q.find('alter') is not None else ('step','octave'))
+                        for v in q:_shape(v, ())
+                    elif q.tag=='unpitched':
+                        _shape(q, ('display-step','display-octave'))
+                        for v in q:_shape(v, ())
+                    else:
+                        _shape(q, (), ('measure',) if q.tag=='rest' else ('filled',) if q.tag=='notehead' else ())
+                        if q.tag=='rest' and q.get('measure') not in (None,'yes'):raise ValueError('unsupported generated rest attribute')
+                        if q.tag in ('chord','dot','rest') and q.text not in (None,''):raise ValueError('unexpected generated empty element text')
                 for q in n.findall('notations'):
                     if q.attrib or len(q)!=1 or q[0].tag!='tuplet' or len(q[0]) or q[0].text not in (None,''):
                         raise ValueError('unsupported serialized notation')
