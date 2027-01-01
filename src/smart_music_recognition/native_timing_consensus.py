@@ -1,0 +1,152 @@
+"""Provisional cross-part timing evidence before pitch decoding or export.
+
+Compare complete bounded single-staff timing hypotheses with independently
+reviewed peer clocks. No rests, voices, pitches or source coverage are invented.
+"""
+from dataclasses import dataclass
+from fractions import Fraction as F
+from math import isfinite
+from .glyph_evidence import GlyphMatch
+from .native_measure_scopes import MeasureScope
+from .native_tuplet_screen import TupletStaffScreen
+from .native_export import TYPES
+
+
+@dataclass(frozen=True)
+class ScopedTiming:
+    scope: MeasureScope
+    document: str
+    screen: TupletStaffScreen
+    basis: str
+
+
+@dataclass(frozen=True)
+class TimingEvidence:
+    glyph: int
+    onset: F
+    peer_onset: F
+    peers: tuple[tuple[str,int],...]
+
+
+@dataclass(frozen=True)
+class TimingReview:
+    status: str
+    preferred_index: int | None
+    audits: tuple[tuple[TimingEvidence,...],...]
+    uncorroborated: tuple[int,...]
+
+
+def _clocks(row, matches, capacity, *, peer):
+    s,r=row.scope,row.screen
+    if (not isinstance(s,MeasureScope) or not isinstance(r,TupletStaffScreen)
+            or not row.basis.strip() or not row.document or r.staff not in s.staffs
+            or len(set(s.staffs))!=len(s.staffs) or not all(isfinite(q) for q in s.region)
+            or not(s.region[0]<s.region[2] and s.region[1]<s.region[3])
+            or not r.events or r.status not in ('unique','ambiguous')
+            or (r.status=='unique')!=(len(r.paths)==1)
+            or len(r.paths)<1 or (peer and r.status!='unique')):
+        raise ValueError('complete bounded staff candidates and independent peer basis required')
+    keys=[];glyphs=set();paints=set();stems=set();attacks={}
+    for e in r.events:
+        ids=e.head_ids if e.heads else (e.rest_id,)
+        roles=(*ids,*e.rhythm.flag_sources,*e.rhythm.dot_sources,
+               *(i for h in e.heads for i in h.accidental_sources))
+        if ((e.page,e.staff,e.measure)!=(s.page,r.staff,s.measure)
+                or bool(e.heads)==(e.rest_id is not None) or e.rhythm.conflicts
+                or any(type(i) is not int or i<1 for i in roles)
+                or len(set(roles))!=len(roles) or glyphs.intersection(roles)):
+            raise ValueError('exclusive scoped event source required')
+        glyphs.update(roles);keys.append(ids[0]);paints.update(e.rhythm.primary_beams+e.rhythm.secondary_beams)
+        if e.stem:
+            if e.stem in stems:raise ValueError('reused event stem')
+            stems.add(e.stem)
+        boxes=[]
+        for i in ids:
+            g=matches.get(i)
+            if (g is None or g.status!='preferred' or g.page!=s.page or g.occurrence.key.document!=row.document
+                    or g.box is None or not all(isfinite(q) for q in g.box)
+                    or not(s.region[0]<=g.box[0]<g.box[2]<=s.region[2] and s.region[1]<=g.box[1]<g.box[3]<=s.region[3])
+                    or (e.heads and g.preferred not in ('notehead.filled','notehead.open','notehead.whole'))
+                    or (not e.heads and g.preferred!=e.rest_symbol)):
+                raise ValueError('exact event glyph geometry required')
+            boxes.append(g.box)
+        if abs(e.x-min(b[0] for b in boxes))>1e-6:
+            raise ValueError('event position differs from physical glyphs')
+        if e.heads:attacks[ids[0]]=e.x
+    if any(a.x>=b.x for a,b in zip(r.events,r.events[1:])):
+        raise ValueError('strict single-staff event order required')
+    clocks=[];membership=None
+    for p in r.paths:
+        if len(p.written)!=len(keys) or len(p.elapsed)!=len(keys):raise ValueError('incomplete timing path')
+        signature=tuple((g.numeral,g.glyphs,g.actual,g.bracket) for g in p.groups)
+        if membership is None:membership=signature
+        elif membership!=signature:raise ValueError('timing alternatives change physical group membership')
+        ratios={};numerals=set()
+        for g in p.groups:
+            if (g.staff!=r.staff or not g.reference.strip() or g.numeral in glyphs|numerals
+                    or type(g.actual) is not int or type(g.normal) is not int
+                    or not 2<=g.actual<=9 or not 1<=g.normal<=8 or g.normal==g.actual
+                    or not g.glyphs or g.glyphs[0] not in keys or g.unit not in TYPES):
+                raise ValueError('invalid scoped tuplet group')
+            n=matches.get(g.numeral)
+            if (n is None or n.status!='preferred' or n.preferred!='tuplet.number'
+                    or n.page!=s.page or n.occurrence.key.document!=row.document or n.box is None
+                    or not(s.region[0]<=n.box[0]<n.box[2]<=s.region[2] and s.region[1]<=n.box[1]<n.box[3]<=s.region[3])):
+                raise ValueError('independent numeral evidence required')
+            start=keys.index(g.glyphs[0]);end=start+len(g.glyphs)
+            if (not 2<=len(g.glyphs)<=2*g.actual or tuple(keys[start:end])!=g.glyphs or set(g.glyphs)&ratios.keys()
+                    or any(e.rhythm.basis=='whole-measure-rest' for e in r.events[start:end])
+                    or sum(p.written[start:end],F(0))!=g.actual*g.unit):raise ValueError('invalid group subdivision')
+            numerals.add(g.numeral);ratios.update((i,F(g.normal,g.actual)) for i in g.glyphs)
+        cursor=F(0);clock={}
+        for e,k,w,d in zip(r.events,keys,p.written,p.elapsed):
+            if w not in e.rhythm.durations or d<=0 or d!=w*ratios.get(k,F(1)):
+                raise ValueError('timing contradicts positive written evidence')
+            if k in attacks:clock[k]=(attacks[k],cursor)
+            cursor+=d
+        if cursor!=capacity:raise ValueError('incomplete measure clock')
+        clocks.append(clock)
+    glyphs.update(g.numeral for g in r.paths[0].groups)
+    return tuple(clocks),glyphs,paints,stems
+
+
+def review_staff_timing(target,peers,matches,*,capacity,spacing,tolerance_spaces=.35,min_parts=2,min_agreements=2,max_candidates=512):
+    """Propose one timing only if every rival has positive peer contradictions.
+
+    Peer clocks must be independently reviewed (caller-owned basis). No pitch
+    labels or complete paint replay are needed at this diagnostic stage. The
+    returned index is NOT a complete-region screen or export authorization.
+    Missing attacks, disagreements between peers and truncated searches never
+    decide a candidate. All candidate audits remain available to the caller.
+    """
+    peers=tuple(peers);matches=tuple(matches);cap=F(capacity)
+    if (not isinstance(target,ScopedTiming) or any(not isinstance(p,ScopedTiming) for p in peers)
+            or any(not isinstance(g,GlyphMatch) for g in matches) or len({g.operation_id for g in matches})!=len(matches)
+            or cap<=0 or not isfinite(spacing) or spacing<=0 or not 0<tolerance_spaces<=.5
+            or type(min_parts) is not int or min_parts<2 or type(min_agreements) is not int or min_agreements<2
+            or type(max_candidates) is not int or not 2<=max_candidates<=2048
+            or not 2<=len(target.screen.paths)<=max_candidates):
+        raise ValueError('bounded multi-candidate source review required')
+    rows=(target,*peers);by={g.operation_id:g for g in matches}
+    def column(r):return (r.document,r.scope.page,r.scope.system,r.scope.measure,r.scope.region[0],r.scope.region[2])
+    if (any(column(r)!=column(target) for r in rows) or len({r.scope.part_id for r in rows})!=len(rows)
+            or any(a.scope.region[1]<b.scope.region[3] and b.scope.region[1]<a.scope.region[3]
+                   for i,a in enumerate(rows) for b in rows[i+1:])):
+        raise ValueError('distinct parts in one physical bar required')
+    staves=set();glyphs=set();paints=set();stems=set();clocks=[]
+    for i,r in enumerate(rows):
+        cs,gs,ps,ss=_clocks(r,by,cap,peer=i!=0)
+        if staves.intersection(r.scope.staffs) or glyphs&gs or paints&ps or stems&ss:
+            raise ValueError('independent physical ownership required')
+        staves.update(r.scope.staffs);glyphs.update(gs);paints.update(ps);stems.update(ss);clocks.append(cs)
+    tol=spacing*tolerance_spaces;anchors=clocks[0][0];evidence={};unknown=[]
+    others=[(r.scope.part_id,k,x,t) for r,cs in zip(peers,clocks[1:]) for k,(x,t) in cs[0].items()]
+    for k,(x,_) in anchors.items():
+        near=[(p,i,t) for p,i,px,t in others if abs(px-x)<=tol];times={t for _,_,t in near}
+        if len({p for p,_,_ in near})<min_parts or len(times)!=1:unknown.append(k);continue
+        evidence[k]=(next(iter(times)),tuple(sorted((p,i) for p,i,_ in near)))
+    audits=tuple(tuple(TimingEvidence(k,clock[k][1],t,ps) for k,(t,ps) in evidence.items()) for clock in clocks[0])
+    viable=[i for i,a in enumerate(audits) if all(e.onset==e.peer_onset for e in a)]
+    preferred=viable[0] if len(viable)==1 and len(evidence)>=min_agreements else None
+    status='conditional-peer-preference' if preferred is not None else 'all-contradicted' if not viable else 'unresolved'
+    return TimingReview(status,preferred,audits,tuple(unknown))

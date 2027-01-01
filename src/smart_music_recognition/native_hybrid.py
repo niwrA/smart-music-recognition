@@ -375,8 +375,16 @@ def verify_hybrid_xml(xml,parts):
                     continue
                 if child.tag!='note' or staff>len(p.clefs) or child.findtext('staff')!=str(staff) or child.findtext('voice')!=str(voice):raise ValueError('serialized staff scope differs')
                 n=child
-                if any(c.tag not in ('chord','pitch','rest','unpitched','duration','voice','type','dot','accidental','time-modification','stem','notehead','staff','notations','lyric') for c in n):raise ValueError('unsupported serialized note child')
-                if any(c.tag!='tuplet' for q in n.findall('notations') for c in q) or len(n.findall('notations/tuplet'))>1:raise ValueError('unsupported serialized notation')
+                order=('chord','pitch','rest','unpitched','duration','voice','type','dot','accidental',
+                       'time-modification','stem','notehead','staff','notations','lyric')
+                tags=tuple(c.tag for c in n)
+                if tags!=tuple(t for t in order if t in tags):raise ValueError('unexpected generated hybrid note order or cardinality')
+                if n.attrib!=({'dynamics':'0'} if 'unpitched' in tags else {}):raise ValueError('unsupported generated note attributes')
+                for q in n.findall('notations'):
+                    if q.attrib or len(q)!=1 or q[0].tag!='tuplet' or len(q[0]) or q[0].text not in (None,''):
+                        raise ValueError('unsupported serialized notation')
+                    mark=q[0];attrs={'type','number','bracket'} if mark.get('type')=='start' else {'type','number'}
+                    if set(mark.attrib)!=attrs:raise ValueError('unsupported generated tuplet attributes')
                 d=F(int(n.findtext('duration')),div);chord=n.find('chord') is not None
                 if d<=0:raise ValueError('nonpositive serialized duration')
                 pitch=n.find('pitch');rest=n.find('rest');slash=n.find('unpitched');head=n.find('notehead');stem=n.findtext('stem')
@@ -388,7 +396,8 @@ def verify_hybrid_xml(xml,parts):
                 else:
                     if n.findtext('type') not in types or dots not in (0,1):raise ValueError('unsupported written rhythm')
                     written=types[n.findtext('type')]*(F(3,2) if dots else 1)
-                if ratio is not None and [c.tag for c in ratio] not in (['actual-notes','normal-notes'],['actual-notes','normal-notes','normal-type']):raise ValueError('unexpected time-modification context')
+                if ratio is not None and (ratio.attrib or [c.tag for c in ratio] not in (['actual-notes','normal-notes'],['actual-notes','normal-notes','normal-type'])
+                        or any(c.attrib or len(c) for c in ratio)):raise ValueError('unexpected time-modification context')
                 r=None if ratio is None else (int(ratio.findtext('actual-notes')),int(ratio.findtext('normal-notes')),ratio.findtext('normal-type'))
                 if (r and (min(r[:2])<=0 or (r[2] is not None and r[2] not in types) or d!=written*F(r[1],r[0]))) or (not r and d!=written):raise ValueError('serialized tuplet timing differs')
                 mark=None if tuplet is None else (tuplet.get('type'),tuplet.get('bracket'),tuplet.get('number'))
