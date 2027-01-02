@@ -22,6 +22,7 @@ from .native_tuplet_screen import (TupletStaffScreen, TupletTiming, _decode,
                                   _prepare_tuplet_scope, screen_native_tuplet_measure)
 from .native_tuplets import BracketPlacement
 from .native_arcs import read_native_arcs
+from .native_peer_auxiliary import derive_peer_auxiliary_roles, auxiliary_scope_claims
 from .native_spanning_annotations import classify_annotation_crossings, spanning_scope_claims
 from .vector_shapes import PaintedPath
 from .vector_notes import PlacedHead, HEADS
@@ -185,7 +186,7 @@ def _atomic_crossings(scopes, results, aliases):
 
 
 def _overlap_proposals(scopes, results, crossings, structural, event_read, rest_read,
-                       match_by, placed, aliases):
+                       match_by, placed, aliases, auxiliary=None):
     """Independent positive event sources; never use paint-region inclusion as ownership.
 
     If a local role inventory is inconsistent, no operation crossing that
@@ -194,14 +195,17 @@ def _overlap_proposals(scopes, results, crossings, structural, event_read, rest_
     """
     canonical = lambda m: aliases.get(m, m)
     claims = {}
+    auxiliary = auxiliary or {}
     invalid = set()
     for s in scopes:
         events = tuple(e for e in (*event_read.events, *rest_read.events)
                        if (e.page, e.measure) == (s.page, s.measure) and e.staff in s.staffs)
         try:
             roles = _roles(s, events, placed[s.id], match_by, canonical)
-            if roles & structural[s.id]:
-                raise ValueError('event aliases structure')
+            aux = auxiliary.get(s.id,set())
+            if roles & (structural[s.id] | aux) or aux & structural[s.id]:
+                raise ValueError('event or auxiliary aliases another role')
+            roles.update(aux)
         except ValueError:
             invalid.add(s.id)
             roles = set()
@@ -214,7 +218,8 @@ def _overlap_proposals(scopes, results, crossings, structural, event_read, rest_
                                              or set(p.operation.members) & unresolved))
 
 
-def propose_peer_timing_overlaps(scopes, results, event_read, rest_read, matches, placements, *, rule_members):
+def propose_peer_timing_overlaps(scopes, results, event_read, rest_read, matches, placements, *,
+                                 rule_members, attachment_sources=None):
     """First-pass, positive event-owned overlaps for a second exact replay.
 
     Return the original crossing audit and proposed foreign visual claims.
@@ -236,13 +241,23 @@ def propose_peer_timing_overlaps(scopes, results, event_read, rest_read, matches
     crossings, structural = _atomic_crossings(scopes, results, aliases)
     match_by = {m.operation_id:m for m in matches}
     placed = {s.id:tuple(p for p in placements if p.scope_id == s.id) for s in scopes}
+    auxiliary = _attachment_claims(scopes,results[0][1].document,event_read,rest_read,matches,placements,
+                                   attachment_sources,aliases)
     return crossings, _overlap_proposals(scopes, results, crossings, structural,
-                                        event_read, rest_read, match_by, placed, aliases)
+                                        event_read, rest_read, match_by, placed, aliases, auxiliary)
+
+
+def _attachment_claims(scopes, document, event_read, rest_read, matches, placements,
+                       attachment_sources, aliases):
+    if attachment_sources is None:return {s.id:set() for s in scopes}
+    roles = derive_peer_auxiliary_roles(scopes,event_read,rest_read,matches,placements,attachment_sources,
+                                       rule_members=aliases)
+    return {s.id:set(auxiliary_scope_claims(s,roles,document=document)) for s in scopes}
 
 
 def review_timing_from_page(target_scope, scopes, results, ownership, event_read, rest_read,
                             matches, placements, *, capacity, spacing, rule_members, reference,
-                            owned_overlaps=None, arc_sources=None):
+                            owned_overlaps=None, arc_sources=None, attachment_sources=None):
     """Use a complete requested page scope matrix, not selected peer replays.
 
     ``scopes`` must be the full independently laid-out page, ``results`` its
@@ -255,7 +270,9 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     A confirmed two-pass event ownership read excludes foreign paint only
     from receiving regions; original independent inventories are retained.
     Optional native arc geometry permits positive same-part curve accounting
-    without deciding tie/slur semantics or played durations.
+    without deciding tie/slur semantics or played durations. Optional native
+    attachment sources positively identify conventional ledger lines,
+    attached articulations and engraved dynamics, not playback effects.
     No result of a previous consensus can be supplied as a peer clock.
     """
     scopes, results, matches, placements = map(tuple, (scopes, results, matches, placements))
@@ -299,13 +316,15 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     crossings, structural = _atomic_crossings(scopes, results, aliases)
     match_by = {m.operation_id:m for m in matches}
     placed = {s.id:tuple(p for p in placements if p.scope_id == s.id) for s in scopes}
+    auxiliary = _attachment_claims(scopes,rs[target_scope.id].document,event_read,rest_read,matches,
+                                   placements,attachment_sources,aliases)
     # Re-derive exclusive positive roles from the current page; a supplied
     # confirmation is not permission to hide arbitrary or stale paint.
     if owned_overlaps is not None:
         if not isinstance(owned_overlaps, OwnedOverlapRead) or owned_overlaps.annotations:
             raise ValueError('only independently confirmed event overlaps supported')
         supported = _overlap_proposals(scopes, results, crossings, structural,
-                                       event_read, rest_read, match_by, placed, aliases)
+                                       event_read, rest_read, match_by, placed, aliases, auxiliary)
         if (len(set(owned_overlaps.explained)) != len(owned_overlaps.explained)
                 or any(p not in supported for p in owned_overlaps.explained)):
             raise ValueError('overlap proof lacks an exclusive current event owner')
@@ -333,9 +352,12 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     foreign = {s.id:foreign_overlap_members(s, rs[s.id], owned_overlaps) for s in scopes}
     def local_roles(s, events):
         roles = _roles(s, events, placed[s.id], match_by, canonical)
-        if roles & (structural[s.id] | foreign[s.id]): raise ValueError('event aliases structural or foreign source')
-        if not roles <= {m for op in rs[s.id].inventory for m in op.members}:
-            raise ValueError('positive event absent from independent inventory')
+        aux = auxiliary[s.id]
+        if (roles & (structural[s.id] | foreign[s.id] | aux | arc_roles[s.id])
+                or aux & (structural[s.id] | foreign[s.id] | arc_roles[s.id])):
+            raise ValueError('event or auxiliary aliases another role')
+        if not (roles | aux) <= {m for op in rs[s.id].inventory for m in op.members}:
+            raise ValueError('positive event or auxiliary source absent from independent inventory')
         return roles
     def complete(r):
         return (r.audit.eligible and not r.audit.unexplained_pixels and not r.audit.unsupported_pixels
@@ -365,7 +387,7 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         return PageTimingReview('unresolved-target-source',None,())
     unknown = tuple(sorted(op.id for op in r.inventory if op.id not in r.accounted
                     or not op.members or op.kind not in ('path','text')
-                    or not set(op.members) <= roles | structural[s.id] | foreign[s.id] | arc_roles[s.id]))
+                    or not set(op.members) <= roles | structural[s.id] | foreign[s.id] | arc_roles[s.id] | auxiliary[s.id]))
     members = {m for op in r.inventory for m in op.members} - foreign[s.id]
     # An already recognized but unassigned rhythmic source is a stronger
     # contradiction than an opaque residual and cannot be ignored.
@@ -410,7 +432,7 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         try:
             roles = local_roles(peer,tuple(e for screen in screens for e in screen.events))
             peer_unknown = [op.id for op in r.inventory if not op.members or op.kind not in ('path','text')
-                            or not set(op.members) <= roles | structural[sid] | foreign[sid] | arc_roles[sid]]
+                            or not set(op.members) <= roles | structural[sid] | foreign[sid] | arc_roles[sid] | auxiliary[sid]]
             if peer_unknown: abstain('unresolved-source-role',peer_unknown); continue
             if len(screens)==1:
                 clock = ScopedTiming(peer,r.document,screens[0],basis)
