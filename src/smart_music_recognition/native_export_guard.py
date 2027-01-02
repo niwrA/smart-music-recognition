@@ -246,21 +246,34 @@ def verify_native_musicxml(xml, parts):
     parts = tuple(parts)
     validate_export_source_matrix(parts)
     root = ET.fromstring(xml)
-    if root.tag != 'score-partwise':
-        raise ValueError('score-partwise export required')
-    declared = [(p.get('id'), p.findtext('part-name')) for p in root.findall('part-list/score-part')]
+    if root.tag != 'score-partwise' or root.get('version') != '4.0':
+        raise ValueError('MusicXML 4.0 score-partwise export required')
+    # Only the emitted score envelope is supported. Hidden instrument or
+    # playback declarations must not pass a successful note-cursor audit.
+    tags = ('movement-title',) if root.find('movement-title') is not None else ()
+    _shape(root, tags + ('part-list',) + ('part',)*len(parts), ('version',))
+    if tags:
+        _shape(root[0], ())
+    part_list = root.find('part-list')
+    _shape(part_list, ('score-part',)*len(parts))
+    for q in part_list:
+        _shape(q, ('part-name',), ('id',))
+        _shape(q[0], ())
+    declared = [(p.get('id'), p.findtext('part-name')) for p in part_list]
     actual = root.findall('part')
     if declared != [(p.id, p.name) for p in parts] or [p.get('id') for p in actual] != [p.id for p in parts]:
         raise ValueError('serialized part matrix differs')
     for p, xp in zip(parts, actual):
+        _shape(xp, ('measure',)*len(p.measures), ('id',))
         ms = xp.findall('measure')
         if [m.get('number') for m in ms] != [m.number for m in p.measures]:
             raise ValueError('serialized measure matrix differs')
         capacity = Fraction(4*p.meter[0], p.meter[1])
         for i, (m, mm) in enumerate(zip(p.measures, ms)):
+            _shape(mm, tuple(c.tag for c in mm), ('number',))
             a = mm.find('attributes')
-            if a is None:
-                raise ValueError('missing measure attributes')
+            if a is None or mm[0] is not a:
+                raise ValueError('missing initial measure attributes')
             _attribute_shape(a, i == 0, len(p.clefs))
             if i == 0:
                 if (a.findtext('key/fifths') != str(p.fifths)

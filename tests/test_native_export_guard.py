@@ -222,3 +222,22 @@ class StrictGeneratedGrammarTests(unittest.TestCase):
             e.source.page = e.binding.page = 2
         p.measures += (m,)
         validate_export_source_matrix((p,))
+
+
+class StrictScoreEnvelopeTests(unittest.TestCase):
+    def test_optional_title_and_exact_part_envelope(self):
+        p, xml = fixture()
+        verify_native_musicxml(xml.replace('<part-list>','<movement-title>Original fixture</movement-title><part-list>'),(p,))
+        mutations=(('version="4.0"','version="3.1"'),
+                   ('<part-list>','<defaults/><part-list>'),
+                   ('<part-list>','<part-list><part-group number="1" type="start"/>'),
+                   ('</part-name>','</part-name><score-instrument id="I"><instrument-name>Other</instrument-name></score-instrument>'),
+                   ('</part-name>','</part-name><part-name>Other</part-name>'),
+                   ('</part-name>','</part-name><midi-instrument id="I"><midi-channel>1</midi-channel></midi-instrument>'),
+                   ('<part id="P">','<part id="P" extra="yes">'),
+                   ('<measure number="1">','<measure number="1" implicit="yes">'),
+                   ('</measure>','</measure><unmodeled/>'))
+        for before,after in mutations:
+            with self.subTest(after=after):
+                self.assertIn(before,xml)
+                with self.assertRaises(ValueError):verify_native_musicxml(xml.replace(before,after,1),(p,))
