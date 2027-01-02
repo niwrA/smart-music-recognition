@@ -5,7 +5,7 @@ must independently satisfy the existing ordinary/bracket rhythm screen and
 account for every atomic source member in its fence with an explicit role.
 The target may be incomplete: the result is diagnostic, never export approval.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction as F
 from math import isfinite
 from .glyph_relations import FLAGS, ACCIDENTALS, DOT
@@ -23,7 +23,8 @@ from .native_tuplet_screen import (TupletStaffScreen, TupletTiming, _decode,
 from .native_tuplets import BracketPlacement
 from .native_arcs import read_native_arcs
 from .native_peer_auxiliary import derive_peer_auxiliary_roles, auxiliary_scope_claims
-from .native_spanning_annotations import classify_annotation_crossings, spanning_scope_claims
+from .native_spanning_annotations import (classify_annotation_crossings, spanning_scope_claims,
+    propose_annotation_spans, exclusive_annotation_spans)
 from .vector_shapes import PaintedPath
 from .vector_notes import PlacedHead, HEADS
 from .vector_evidence import VectorStaff
@@ -49,20 +50,14 @@ class PageTimingReview:
 
 @dataclass(frozen=True)
 class PeerArcSources:
-    """Independent native page geometry, never transcribed notes or timing."""
+    """Independent native arc/hairpin page geometry, never transcribed timing."""
     paths: tuple[PaintedPath, ...]
     heads: tuple[PlacedHead, ...]
     staves: tuple[VectorStaff, ...]
 
 
-def propose_peer_arc_spans(scopes, event_read, matches, sources, *, rule_members, placements=()):
-    """Recognize positive same-staff arcs for written-clock paint accounting.
-
-    Both endpoints must belong to uniquely placed native head events. A curve
-    can be an unresolved tie/slur without changing written onset or duration;
-    neither interpretation is asserted. Unassigned/competing paint remains
-    unresolved, even if it is visually curve-shaped.
-    """
+def _peer_curve_context(scopes,event_read,matches,sources,rule_members,placements):
+    """Validate shared native source evidence before either shape reader."""
     scopes, matches = tuple(scopes), tuple(matches)
     if (not scopes or not isinstance(sources, PeerArcSources)
             or len({m.operation_id for m in matches}) != len(matches)
@@ -76,9 +71,6 @@ def propose_peer_arc_spans(scopes, event_read, matches, sources, *, rule_members
             or any(match_by.get(h.match.operation_id) != h.match for h in sources.heads)):
         raise ValueError('complete arc head placement matrix must match current source')
     doc = matches[0].occurrence.key.document
-    # Positive membership must agree with the event inventory, but not with
-    # any timing path. A rhythmic source can never double as an arc.
-    events = {}
     reserved = {rule_members.get(m,m) for s in scopes for m in s.structural_rules}
     reserved.update(f'paint:{i}' for i in event_read.unresolved_beams)
     for p in placements:
@@ -92,10 +84,27 @@ def propose_peer_arc_spans(scopes, event_read, matches, sources, *, rule_members
     reserved.update(rule_members.get(ledger.source,ledger.source)
                     for h in sources.heads for pos in h.positions for ledger in pos.ledgers)
     for e in event_read.events:
-        for h in e.heads:
-            events.setdefault(h.id, []).append((e.staff,e.measure,h.step))
         if e.stem: reserved.add(rule_members.get(e.stem,e.stem))
         reserved.update(f'paint:{i}' for i in e.rhythm.primary_beams + e.rhythm.secondary_beams)
+    if (any(not isinstance(p,PaintedPath) or p.page!=scopes[0].page for p in sources.paths)
+            or len({p.operation_id for p in sources.paths})!=len(sources.paths)):
+        raise ValueError('distinct native page paint paths required')
+    return scopes,matches,doc,reserved
+
+
+def propose_peer_arc_spans(scopes, event_read, matches, sources, *, rule_members, placements=()):
+    """Recognize positive same-staff arcs for written-clock paint accounting.
+
+    Both endpoints must belong to uniquely placed native head events. A curve
+    can be an unresolved tie/slur without changing written onset or duration;
+    neither interpretation is asserted. Unassigned/competing paint remains
+    unresolved, even if it is visually curve-shaped.
+    """
+    scopes,matches,doc,reserved = _peer_curve_context(scopes,event_read,matches,sources,rule_members,placements)
+    events = {}
+    for e in event_read.events:
+        for h in e.heads:
+            events.setdefault(h.id, []).append((e.staff,e.measure,h.step))
     heads = {h.match.operation_id:h.position for h in sources.heads}
     unresolved = set(event_read.unresolved_heads)
     def endpoint(i):
@@ -107,6 +116,59 @@ def propose_peer_arc_spans(scopes, event_read, matches, sources, *, rule_members
                  and not reserved.intersection(link.span.members)
                  and endpoint(link.left_head) and endpoint(link.right_head))
 
+
+
+def propose_peer_hairpin_spans(scopes,event_read,matches,sources,*,rule_members,placements=()):
+    """Positive closed hairpin shapes in independent nonstaff lanes.
+
+    Local or contiguous same-part spans are admitted only when no
+    structural, stem, ledger, beam or bracket role competes. A lane is
+    rechecked against all physical staves and the scope fence, not trusted
+    just because it has an annotation label. No dynamics or timing values
+    are inferred. Exact atomic replay is required by the clock reader.
+    """
+    scopes,matches,doc,reserved = _peer_curve_context(scopes,event_read,matches,sources,rule_members,placements)
+    if not any(s.annotation_lanes for s in scopes):return ()
+    if (any(not isinstance(st,VectorStaff) or len(st.lines)!=5 or
+            not isfinite(st.spacing) or st.spacing<=0 or
+            any(abs((r.y0+r.y1)/2-(st.top+i*st.spacing))>.15*st.spacing
+                for i,r in enumerate(st.lines)) for st in sources.staves)
+            or any(not s.staffs or any(not 0<=i<len(sources.staves) for i in s.staffs) for s in scopes)):
+        raise ValueError('independent five-line staff geometry required for hairpins')
+    fenced=[]
+    for s in scopes:
+        if any(not s.region[1]<sources.staves[i].top<sources.staves[i].bottom<s.region[3]
+               for i in s.staffs):
+            raise ValueError('staff geometry differs from physical owner fence')
+        lanes=[]
+        spacing=min(sources.staves[i].spacing for i in s.staffs)
+        for lane in s.annotation_lanes:
+            if (len(lane)!=4 or not all(isfinite(q) for q in lane)
+                    or not (s.region[0]<=lane[0]<lane[2]<=s.region[2]
+                            and s.region[1]<=lane[1]<lane[3]<=s.region[3])):
+                continue
+            # The joined reader assumes the standard per-bar inset. A
+            # narrower caller-supplied lane cannot authorize a larger box.
+            if abs(lane[0]-s.region[0]-.15*spacing)>1e-6 or abs(lane[2]-s.region[2]+.15*spacing)>1e-6:
+                continue
+            if any(lane[1]<st.bottom+.45*st.spacing and lane[3]>st.top-.45*st.spacing
+                   for st in sources.staves):
+                continue
+            if s.annotation_lanes.count(lane)==1:lanes.append(lane)
+        fenced.append(replace(s,annotation_lanes=tuple(lanes)))
+    # Keep competing roles visible even when the shape is a strong match.
+    spans=propose_annotation_spans(fenced,sources.staves,(),sources.paths,
+                                    document=doc,page=scopes[0].page)
+    return tuple(c for c in spans if not reserved.intersection(c.members))
+
+
+def propose_peer_notation_spans(scopes,event_read,matches,sources,*,rule_members,placements=()):
+    """Re-derive exclusive arc and hairpin roles from the exact native page."""
+    scopes,matches,placements=map(tuple,(scopes,matches,placements))
+    kw=dict(rule_members=rule_members,placements=placements)
+    return exclusive_annotation_spans((
+        *propose_peer_arc_spans(scopes,event_read,matches,sources,**kw),
+        *propose_peer_hairpin_spans(scopes,event_read,matches,sources,**kw)))
 
 def _column(s):
     return s.page, s.system, s.measure, s.region[0], s.region[2]
@@ -269,7 +331,7 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     Unknown auxiliary ink, unconfirmed crossing operations and ambiguous clocks abstain.
     A confirmed two-pass event ownership read excludes foreign paint only
     from receiving regions; original independent inventories are retained.
-    Optional native arc geometry permits positive same-part curve accounting
+    Optional native arc geometry permits positive same-part arc and hairpin accounting
     without deciding tie/slur semantics or played durations. Optional native
     attachment sources positively identify conventional ledger lines,
     attached articulations and engraved dynamics, not playback effects.
@@ -332,19 +394,19 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         if confirmed != owned_overlaps:
             raise ValueError('overlap proof differs from current complete page replay')
         crossings = confirmed.unresolved
-    # Arc claims are independently re-derived from native geometry; neither
-    # a free-form claim list nor a tie/slur interpretation can waive ink.
-    arc_roles = {s.id:set() for s in scopes}
+    # Span claims are independently re-derived from native geometry; neither
+    # a free-form claim list nor an expression/tie interpretation can waive ink.
+    span_roles = {s.id:set() for s in scopes}
     if arc_sources is not None:
-        spans = propose_peer_arc_spans(scopes,event_read,matches,arc_sources,rule_members=aliases,
+        spans = propose_peer_notation_spans(scopes,event_read,matches,arc_sources,rule_members=aliases,
                                        placements=placements)
-        arc_read = classify_annotation_crossings(scopes,results,crossings,spans,rule_members=aliases)
-        crossings = arc_read.unresolved
+        span_read = classify_annotation_crossings(scopes,results,crossings,spans,rule_members=aliases)
+        crossings = span_read.unresolved
         for s in scopes:
-            arc_roles[s.id] = set(spanning_scope_claims(s,spans,document=rs[s.id].document)) & {
+            span_roles[s.id] = set(spanning_scope_claims(s,spans,document=rs[s.id].document)) & {
                 m for op in rs[s.id].inventory if op.id in rs[s.id].accounted for m in op.members}
     # The owned-overlap screen also consults .unresolved: preserve its
-    # confirmed event proofs while removing only independently explained arcs
+    # confirmed event proofs while removing only independently explained spans
     # from that blocker list for this timing review.
     screen_overlaps = (OwnedOverlapRead(owned_overlaps.explained, crossings)
                        if owned_overlaps is not None else None)
@@ -353,8 +415,8 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     def local_roles(s, events):
         roles = _roles(s, events, placed[s.id], match_by, canonical)
         aux = auxiliary[s.id]
-        if (roles & (structural[s.id] | foreign[s.id] | aux | arc_roles[s.id])
-                or aux & (structural[s.id] | foreign[s.id] | arc_roles[s.id])):
+        if (roles & (structural[s.id] | foreign[s.id] | aux | span_roles[s.id])
+                or aux & (structural[s.id] | foreign[s.id] | span_roles[s.id])):
             raise ValueError('event or auxiliary aliases another role')
         if not (roles | aux) <= {m for op in rs[s.id].inventory for m in op.members}:
             raise ValueError('positive event or auxiliary source absent from independent inventory')
@@ -387,7 +449,7 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         return PageTimingReview('unresolved-target-source',None,())
     unknown = tuple(sorted(op.id for op in r.inventory if op.id not in r.accounted
                     or not op.members or op.kind not in ('path','text')
-                    or not set(op.members) <= roles | structural[s.id] | foreign[s.id] | arc_roles[s.id] | auxiliary[s.id]))
+                    or not set(op.members) <= roles | structural[s.id] | foreign[s.id] | span_roles[s.id] | auxiliary[s.id]))
     members = {m for op in r.inventory for m in op.members} - foreign[s.id]
     # An already recognized but unassigned rhythmic source is a stronger
     # contradiction than an opaque residual and cannot be ignored.
@@ -432,7 +494,7 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         try:
             roles = local_roles(peer,tuple(e for screen in screens for e in screen.events))
             peer_unknown = [op.id for op in r.inventory if not op.members or op.kind not in ('path','text')
-                            or not set(op.members) <= roles | structural[sid] | foreign[sid] | arc_roles[sid] | auxiliary[sid]]
+                            or not set(op.members) <= roles | structural[sid] | foreign[sid] | span_roles[sid] | auxiliary[sid]]
             if peer_unknown: abstain('unresolved-source-role',peer_unknown); continue
             if len(screens)==1:
                 clock = ScopedTiming(peer,r.document,screens[0],basis)

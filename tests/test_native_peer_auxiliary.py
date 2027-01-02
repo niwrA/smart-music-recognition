@@ -112,6 +112,13 @@ class PositiveAuxiliaryClockTests(unittest.TestCase):
         self.assertFalse(derive(b,replace(sources,heads=sources.heads+(PlacedHead(h,()),))))
         with self.assertRaises(ValueError):derive(a,replace(sources,heads=sources.heads[:-1]))
 
+    def test_rhythmic_slash_anchor_prevents_misattributed_articulation(self):
+        a,sources=geometry_fixture(ledger_steps=0,dynamic=False)
+        self.assertEqual([x.role for x in derive(a,sources)],['articulation.staccato'])
+        slash=gm(799,'notehead.slash',(12,143,20,151))
+        b=a|{'matches':a['matches']+(slash,)}
+        self.assertFalse(derive(b,sources))
+
     def test_dynamic_must_be_in_one_nonstaff_lane(self):
         a,sources=geometry_fixture(ledger_steps=0,mark=False)
         self.assertEqual([x.role for x in derive(a,sources)],['dynamic:f'])

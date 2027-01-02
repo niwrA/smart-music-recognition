@@ -89,10 +89,10 @@ def propose_annotation_spans(scopes,staves,glyphs,paths,*,document,page,
                 for c in performance_label_candidates(glyphs,document=document,page=page,region=region,
                                                       text_font_objects=text_font_objects):
                     add('performance:'+c.label,(f'glyph:{i}' for i in c.glyph_ids),c.box,allow_local=True)
-                if len(local)<2:continue
                 for p in paths:
                     h=filled_hairpin(p,spacing=spacing,region=region)
-                    if h:add('hairpin',(f'paint:{h.operation_id}',),h.box)
+                    if h:add('hairpin',(f'paint:{h.operation_id}',),h.box,allow_local=True)
+                if len(local)<2:continue
                 kw=dict(document=document,page=page,region=region,text_font_objects=text_font_objects)
                 for c in chord_label_candidates(glyphs,**kw,slash_keys=slash_keys,accidental_keys=chord_accidental_keys):
                     add('chord-label',(f'glyph:{i}' for i in c.glyph_ids),c.box)

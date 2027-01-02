@@ -82,3 +82,45 @@ with and without these positive roles. Report visual accounting, conditional
 written-clock eligibility and independently checked recognition correctness
 separately. An increase in recognized roles or complete masks is not by itself
 an increase in musical accuracy.
+
+## Local and spanning hairpins
+
+Use the complete native paint paths, head placements and physical staff
+lattices in the existing `PeerArcSources` input. The combined
+`propose_peer_notation_spans` reader now derives exclusive arc and closed
+hairpin sources for the first regional replay. A hairpin may be wholly local
+or cross consecutive measures of one physically owned part.
+
+The bounded seven-vertex filled chevron must have appropriate aperture,
+thickness, aspect ratio and a consistent closing geometry. Each
+participating scope must have an independently fenced annotation lane with
+the standard bar inset, valid vertical margins outside every physical
+staff lattice, and no competing lane. The reader does not use arbitrary
+region inclusion as evidence of a hairpin. Competing structural, ledger,
+stem, beam or bracket source identities veto the span.
+
+Apply `spanning_scope_claims` during the initial replay and supply the
+same native geometry to the page-clock reviewer. It re-derives the
+exclusive spans and checks actual atomic membership, including replay
+in every region of a same-part crossing; unaccounted parts of compound
+operations and cross-part crossings still block. This is purely written
+clock source accounting, not an assignment of expression to particular
+notes, dynamic curves, playback or export completeness.
+
+Rhythmic slash glyphs (including competing slash identities) also prevent
+nearby ordinary articulations from receiving an unjustified positive
+attachment. Slash rhythm itself must be resolved by its distinct reader;
+it is not a nonrhythmic annotation.
+
+Original synthetic tests cover local clock recovery, incomplete paint replay,
+unexplained compound membership, malformed wedges, absent or invalid lanes,
+competing source roles, and contiguous versus disconnected part lanes. Run:
+
+```sh
+PYTHONPATH=src python -m unittest discover -s tests -p test_native_peer_hairpins.py -v
+```
+
+Evaluate a fixed glyph profile on the same regions before and after the
+span reader. Report complete masks, distinct and repeated peer-clock
+candidates, positive target preferences and source-reviewed event accuracy
+as separate quantities.

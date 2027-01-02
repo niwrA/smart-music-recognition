@@ -13,6 +13,7 @@ from .native_annotations import embedded_dynamic_candidates
 from .native_articulations import articulation_anchors, associate_articulations
 from .native_measure_scopes import MeasureScope
 from .native_tuplets import BracketPlacement
+from .native_rhythmic_slashes import SLASH_HEADS
 from .vector_evidence import Rule, VectorStaff
 from .vector_notes import HEADS, PlacedHead, _ledger_evidence
 
@@ -211,7 +212,8 @@ def derive_peer_auxiliary_roles(scopes,event_read,rest_read,matches,placements,s
             if h.match.box and near(h.match.box):return True
             if any(near((st.rule.x0,st.rule.y0,st.rule.x1,st.rule.y1))
                    for p in h.positions for st in p.stems):return True
-        return any(m.status!='preferred' and any(a[0] in HEADS for a in m.alternatives)
+        return any((m.preferred in SLASH_HEADS or any(a[0] in SLASH_HEADS for a in m.alternatives)
+                    or (m.status!='preferred' and any(a[0] in HEADS for a in m.alternatives)))
                    and (m.box or m.occurrence.outline_box) is not None
                    and near(m.box or m.occurrence.outline_box) for m in matches)
     for read in associate_articulations(matches,anchors,sources.staves,page=page):
