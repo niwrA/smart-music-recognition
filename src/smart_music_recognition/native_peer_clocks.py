@@ -27,6 +27,7 @@ from .native_peer_auxiliary import (derive_peer_auxiliary_roles, auxiliary_scope
 from .native_slash_rhythm import _screen_slash_rhythm, slash_flag_geometry
 from .native_rhythmic_slashes import SLASH_HEADS
 from .native_peer_text import propose_peer_text_spans, confirmed_text_members
+from .native_peer_headers import propose_peer_header_roles, confirmed_header_members
 from .native_spanning_annotations import (classify_annotation_crossings, spanning_scope_claims,
     propose_annotation_spans, exclusive_annotation_spans)
 from .vector_shapes import PaintedPath
@@ -323,7 +324,8 @@ def _attachment_claims(scopes, document, event_read, rest_read, matches, placeme
 
 def review_timing_from_page(target_scope, scopes, results, ownership, event_read, rest_read,
                             matches, placements, *, capacity, spacing, rule_members, reference,
-                            owned_overlaps=None, arc_sources=None, attachment_sources=None, text_sources=None):
+                            owned_overlaps=None, arc_sources=None, attachment_sources=None, text_sources=None,
+                            clef_references=()):
     """Use a complete requested page scope matrix, not selected peer replays.
 
     ``scopes`` must be the full independently laid-out page, ``results`` its
@@ -343,7 +345,9 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     from the independent page geometry and exact atomic replay. No result
     of a previous consensus can be supplied as a peer clock. With independent
     attachment sources, complete ordinary or mixed pitched/slash/rest peers may
-    vote without assigning a pitch to the slash.
+    vote without assigning a pitch to the slash. Earlier-page clef references
+    additionally permit independently replayed positive opening-header roles;
+    no meter or empty signature is inferred.
     """
     scopes, results, matches, placements = map(tuple, (scopes, results, matches, placements))
     cap = F(capacity)
@@ -388,6 +392,15 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     placed = {s.id:tuple(p for p in placements if p.scope_id == s.id) for s in scopes}
     auxiliary = _attachment_claims(scopes,rs[target_scope.id].document,event_read,rest_read,matches,
                                    placements,attachment_sources,aliases)
+    clef_references = tuple(clef_references)
+    if clef_references:
+        header_roles = propose_peer_header_roles(scopes,event_read,rest_read,matches,placements,
+                                                 attachment_sources,clef_references)
+        header_claims = confirmed_header_members(header_roles,results)
+        for sid in auxiliary:
+            if auxiliary[sid] & header_claims[sid]:
+                raise ValueError('header aliases another auxiliary role')
+            auxiliary[sid].update(header_claims[sid])
     # Re-derive exclusive positive roles from the current page; a supplied
     # confirmation is not permission to hide arbitrary or stale paint.
     if owned_overlaps is not None:
