@@ -5,7 +5,7 @@ semantics. Unlike a beam or ledger rule, the stroke is separated from
 the heads and extrapolates toward both independently placed head centers.
 """
 from dataclasses import dataclass
-from math import isfinite
+from math import isfinite,sqrt
 from .native_spanning_annotations import AnnotationSpan
 from .glyph_evidence import GlyphMatch
 
@@ -71,7 +71,10 @@ def read_linear_connections(strokes, heads, scopes, staves, *, document, page):
         if any(v.staff==p.staff and cx<mx<rx for _,v,_,_,mx,_ in anchors):continue
         ss=sorted((s for s in scopes if (s.system,s.part_id)==(a.system,a.part_id)
                    and p.measure<=s.measure<=q.measure),key=lambda s:s.measure)
-        box=(x-width/2,min(y,w)-width/2,z+width/2,max(y,w)+width/2)
+        # Without a cap argument, conservatively enclose even the corners
+        # of square-capped strokes. Exact regional replay remains decisive.
+        pad=width/sqrt(2)
+        box=(x-pad,min(y,w)-pad,z+pad,max(y,w)+pad)
         if (len(ss)!=q.measure-p.measure+1 or any(p.staff not in s.staffs for s in ss)
                 or any(abs(u.region[2]-v.region[0])>1e-6 for u,v in zip(ss,ss[1:]))
                 or not ss[0].region[0]<=box[0]<=box[2]<=ss[-1].region[2]

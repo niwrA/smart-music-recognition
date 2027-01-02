@@ -33,6 +33,28 @@ def lane(staff,part,*,reviewed=False,swap=False):
     return ScopedTiming(scope,DOC,screen,'independent fixture source review' if reviewed else 'unresolved candidates'),tuple(matches)
 
 
+def proportional_lane(staff,part,*,written=None):
+    # Two distinct written triplet encodings can describe the very same
+    # elapsed vector: three unit values at 3:2, or three half units at 3:4.
+    start=20*staff+1;y=staff*100
+    scope=MeasureScope(2,0,part,(staff,),0,(0,y,120,y+100),(),())
+    events=[];matches=[]
+    for j,x in enumerate((10,35,60,95)):
+        k=start+j
+        if j==3:options,dots=(F(1),),(0,)
+        elif written is None:options,dots=(F(1,2),F(1)),(0,)
+        elif written[j]==F(3,2):options,dots=(F(1),),(1,)
+        else:options,dots=(written[j],),(0,)
+        rh=WrittenRhythm(options,dots,'synthetic source',(),(),(),(),())
+        events.append(NativeEvent(2,staff,0,x,(NativeHead(k,0,None,None,(),False),),f'stem{k}','up',rh))
+        matches.append(gm(k,'notehead.filled',(x,y+30,x+8,y+38)))
+    numeral=start+4;matches.append(gm(numeral,'tuplet.number',(35,y+10,40,y+18)))
+    p=BracketPlacement(scope.id,staff,0,numeral,(start+5,start+6),(start,start+1,start+2),3,(2,4),
+                       tuple(e.rhythm.durations for e in events[:3]),DOC)
+    screen=_decode(staff,events,(p,),F(3),'original proportional fixture',1000,128)
+    return ScopedTiming(scope,DOC,screen,'independent fixture source review'),tuple(matches)
+
+
 class TimingConsensusTests(unittest.TestCase):
     def fixture(self):
         t,tm=lane(0,'T');p,pm=lane(1,'P',reviewed=True);q,qm=lane(2,'Q',reviewed=True)
@@ -44,7 +66,34 @@ class TimingConsensusTests(unittest.TestCase):
         self.assertEqual(a.status,'conditional-peer-preference')
         self.assertEqual(t.screen.paths[a.preferred_index].elapsed,(F(1,3),F(1,3),F(1,3),F(1)))
         self.assertEqual(len(a.audits),2)
+        self.assertEqual(a.equivalence.viable_indices,(a.preferred_index,))
+        self.assertTrue(a.equivalence.peer_supported_elapsed_unique)
+        self.assertTrue(a.equivalence.written_notation_unique)
         self.assertTrue(any(x.onset!=x.peer_onset for i,row in enumerate(a.audits) if i!=a.preferred_index for x in row))
+    def test_equivalent_elapsed_vectors_do_not_pick_written_notation(self):
+        t,tm=proportional_lane(0,'T');p,pm=proportional_lane(1,'P',written=(F(1),)*3)
+        q,qm=proportional_lane(2,'Q',written=(F(1,2),)*3)
+        self.assertEqual(len(t.screen.paths),2)
+        self.assertEqual(len({x.elapsed for x in t.screen.paths}),1)
+        r=review_staff_timing(t,(p,q),tm+pm+qm,capacity=3,spacing=10)
+        e=r.equivalence
+        self.assertEqual(r.status,'unresolved');self.assertIsNone(r.preferred_index)
+        self.assertEqual(e.viable_indices,(0,1));self.assertEqual(e.elapsed_classes,((0,1),))
+        self.assertTrue(e.elapsed_unique);self.assertTrue(e.peer_supported_elapsed_unique)
+        self.assertFalse(e.written_values_unique);self.assertFalse(e.written_notation_unique)
+        self.assertEqual(len(e.written_notation_classes),2)
+        sparse=review_staff_timing(t,(p,),tm+pm,capacity=3,spacing=10).equivalence
+        self.assertTrue(sparse.elapsed_unique);self.assertFalse(sparse.peer_supported_elapsed_unique)
+        self.assertEqual(sparse.corroborated_attacks,0)
+
+    def test_all_positively_contradicted_has_no_equivalence_class(self):
+        t,tm=proportional_lane(0,'T');written=(F(1,2),F(1),F(3,2))
+        p,pm=proportional_lane(1,'P',written=written);q,qm=proportional_lane(2,'Q',written=written)
+        r=review_staff_timing(t,(p,q),tm+pm+qm,capacity=3,spacing=10)
+        self.assertEqual(r.status,'all-contradicted');self.assertIsNone(r.preferred_index)
+        self.assertEqual(r.equivalence.viable_indices,());self.assertEqual(r.equivalence.elapsed_classes,())
+        self.assertFalse(r.equivalence.elapsed_unique);self.assertFalse(r.equivalence.written_notation_unique)
+
     def test_missing_or_conflicting_peers_do_not_vote(self):
         t,p,m=self.fixture();self.assertIsNone(self.run_review(t,p[:1],m).preferred_index)
         q,qm=lane(2,'Q',reviewed=True,swap=True)

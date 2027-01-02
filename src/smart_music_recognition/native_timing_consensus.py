@@ -171,11 +171,42 @@ class TimingEvidence:
 
 
 @dataclass(frozen=True)
+class TimingEquivalence:
+    """Partition surviving *indices*, not a replacement or selected score.
+
+    Equal elapsed values do not imply equal written values or equal tuplet
+    ratio/subdivision notation. Counts include only hypotheses not positively
+    contradicted by aligned independent peer attacks. With insufficient
+    attacks the partitions are descriptive, not peer-supported conclusions.
+    """
+    viable_indices: tuple[int,...]
+    elapsed_classes: tuple[tuple[int,...],...]
+    written_value_classes: tuple[tuple[int,...],...]
+    written_notation_classes: tuple[tuple[int,...],...]
+    corroborated_attacks: int
+    minimum_agreements: int
+
+    @property
+    def elapsed_unique(self):return len(self.elapsed_classes)==1
+
+    @property
+    def written_values_unique(self):return len(self.written_value_classes)==1
+
+    @property
+    def written_notation_unique(self):return len(self.written_notation_classes)==1
+
+    @property
+    def peer_supported_elapsed_unique(self):
+        return self.elapsed_unique and self.corroborated_attacks>=self.minimum_agreements
+
+
+@dataclass(frozen=True)
 class TimingReview:
     status: str
     preferred_index: int | None
     audits: tuple[tuple[TimingEvidence,...],...]
     uncorroborated: tuple[int,...]
+    equivalence: TimingEquivalence | None = None
 
 
 def _clocks(row, matches, capacity, *, peer):
@@ -331,7 +362,17 @@ def _review_staff_timing(target,peers,matches,*,capacity,spacing,tolerance_space
     viable=[i for i,a in enumerate(audits) if all(e.onset==e.peer_onset for e in a)]
     preferred=viable[0] if len(viable)==1 and len(evidence)>=min_agreements else None
     status='conditional-peer-preference' if preferred is not None else 'all-contradicted' if not viable else 'unresolved'
-    return TimingReview(status,preferred,audits,tuple(unknown))
+    def classes(key):
+        groups={}
+        for i in viable:groups.setdefault(key(target.screen.paths[i]),[]).append(i)
+        return tuple(tuple(indices) for indices in groups.values())
+    # The validated physical membership is already invariant across paths;
+    # retain written ratio/unit/bracket and event membership in the distinct
+    # notation key nevertheless. Provenance labels are not notation values.
+    eq=TimingEquivalence(tuple(viable),classes(lambda p:p.elapsed),classes(lambda p:p.written),
+        classes(lambda p:(p.written,tuple((g.staff,g.glyphs,g.numeral,g.actual,g.normal,g.unit,g.bracket)
+                                        for g in p.groups))),len(evidence),min_agreements)
+    return TimingReview(status,preferred,audits,tuple(unknown),eq)
 
 
 def review_staff_timing(target,peers,matches,*,capacity,spacing,tolerance_spaces=.35,min_parts=2,min_agreements=2,max_candidates=512):

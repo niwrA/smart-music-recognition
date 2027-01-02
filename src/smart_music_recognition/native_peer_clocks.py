@@ -22,6 +22,8 @@ from .native_tuplet_screen import (TupletStaffScreen, TupletTiming, _decode,
                                   _prepare_tuplet_scope, _screen_native_tuplet_measure)
 from .native_tuplets import BracketPlacement
 from .native_arcs import read_native_arcs
+from .native_linear_connections import read_linear_connections
+from .native_strokes import StraightStroke
 from .native_peer_auxiliary import (derive_peer_auxiliary_roles, auxiliary_scope_claims, derive_peer_slash_reads,
     _source_context, _validated_event_heads)
 from .native_slash_rhythm import _screen_slash_rhythm, slash_flag_geometry
@@ -55,10 +57,11 @@ class PageTimingReview:
 
 @dataclass(frozen=True)
 class PeerArcSources:
-    """Independent native arc/hairpin page geometry, never transcribed timing."""
+    """Independent native arc/hairpin/stroke geometry, never transcribed timing."""
     paths: tuple[PaintedPath, ...]
     heads: tuple[PlacedHead, ...]
     staves: tuple[VectorStaff, ...]
+    strokes: tuple[StraightStroke, ...] = ()
 
 
 def _peer_curve_context(scopes,event_read,matches,sources,rule_members,placements):
@@ -94,6 +97,10 @@ def _peer_curve_context(scopes,event_read,matches,sources,rule_members,placement
     if (any(not isinstance(p,PaintedPath) or p.page!=scopes[0].page for p in sources.paths)
             or len({p.operation_id for p in sources.paths})!=len(sources.paths)):
         raise ValueError('distinct native page paint paths required')
+    if (any(not isinstance(p,StraightStroke) or (p.document,p.page)!=(doc,scopes[0].page)
+            for p in sources.strokes) or len({p.operation_id for p in sources.strokes})!=len(sources.strokes)
+            or {p.operation_id for p in sources.paths}&{p.operation_id for p in sources.strokes}):
+        raise ValueError('distinct source-bound stroke-only paint required')
     return scopes,matches,doc,reserved
 
 
@@ -167,13 +174,91 @@ def propose_peer_hairpin_spans(scopes,event_read,matches,sources,*,rule_members,
     return tuple(c for c in spans if not reserved.intersection(c.members))
 
 
+def propose_peer_linear_spans(scopes,event_read,matches,sources,*,rule_members,placements=()):
+    """Positive same-staff straight connectors with independently placed endpoints.
+
+    This is only an unresolved graphical relation: neither a glissando nor
+    its playback, duration, or pitch alteration is inferred. Require an
+    actual direct source stroke rather than a directionless rule box.
+    """
+    scopes,matches,doc,reserved = _peer_curve_context(scopes,event_read,matches,sources,rule_members,placements)
+    if not sources.strokes:return ()
+    if (any(not isinstance(st,VectorStaff) or len(st.lines)!=5 or
+            not isfinite(st.spacing) or st.spacing<=0 or
+            any(abs((r.y0+r.y1)/2-(st.top+i*st.spacing))>.15*st.spacing
+                for i,r in enumerate(st.lines)) for st in sources.staves)
+            or any(not s.staffs or any(not 0<=i<len(sources.staves) for i in s.staffs) for s in scopes)):
+        raise ValueError('independent five-line staff geometry required for connectors')
+    owners={(staff,s.measure):s for s in scopes for staff in s.staffs}
+    events={}
+    for e in event_read.events:
+        for h in e.heads:events.setdefault(h.id,[]).append((e,h))
+    heads={h.match.operation_id:h for h in sources.heads}
+    unresolved=set(event_read.unresolved_heads)
+    def endpoint(i):
+        h=heads.get(i);p=h.position if h is not None else None;links=events.get(i,())
+        if p is None or i in unresolved or len(links)!=1:return False
+        e,n=links[0];scope=owners.get((p.staff,p.measure))
+        if (scope is None or (p.staff,p.measure,p.step)!=(e.staff,e.measure,n.step)
+                or e.rhythm.conflicts or n.accidental_conflict):return False
+        sf=sources.staves[p.staff];l,t,r,b=h.match.box;cx,cy=(l+r)/2,(t+b)/2
+        residual=abs((cy-sf.top)/sf.spacing-p.step/2)
+        return (scope.region[0]<=l<r<=scope.region[2] and scope.region[1]<=t<b<=scope.region[3]
+                and scope.region[1]<sf.top<sf.bottom<scope.region[3] and sf.left<=cx<=sf.right
+                and isfinite(p.residual) and residual<=.15 and abs(p.residual-residual)<=1e-6)
+    # The source ordinal is already canonical. A contradictory alias cannot
+    # turn a different actual painted atom into this stroke.
+    strokes=tuple((p.member,p.points,p.width) for p in sources.strokes
+                  if p.member not in reserved and rule_members.get(p.member,p.member)==p.member)
+    reads=read_linear_connections(strokes,sources.heads,scopes,sources.staves,
+                                  document=doc,page=scopes[0].page)
+    def no_unknown_head_between(link):
+        # A possible but unplaced head/slash in this physical lane must not
+        # disappear merely because it was not in the positive anchor list.
+        left,right=(heads[i].match.box for i in (link.left_head,link.right_head))
+        x0,x1=(left[0]+left[2])/2,(right[0]+right[2])/2
+        scope=owners[link.staff,link.measures[0]]
+        for m in matches:
+            if m.operation_id in (link.left_head,link.right_head) or m.box is None:continue
+            if not (m.preferred in HEADS|SLASH_HEADS or any(a[0] in HEADS|SLASH_HEADS for a in m.alternatives)):continue
+            l,t,r,b=m.box
+            if not (x0<(l+r)/2<x1 and scope.region[1]<b and t<scope.region[3]):continue
+            h=heads.get(m.operation_id)
+            if h is None or h.position is None or h.position.staff==link.staff:return False
+        return True
+    return tuple(link.span for link in reads if endpoint(link.left_head) and endpoint(link.right_head)
+                 and no_unknown_head_between(link))
+
+
+def _confirmed_linear_spans(spans,results):
+    """Require every predicted region to contain the exact same replayed S atom.
+
+    Other span families retain their existing confirmation contracts. A
+    geometric cross-bar stroke cannot count in only one crop, nor justify a
+    foreign, compound or unaccounted paint operation.
+    """
+    results=tuple(results)
+    out=[]
+    for c in spans:
+        if c.role!='unresolved-linear-connection':out.append(c);continue
+        observed=[(sid,op,op.id in r.accounted) for sid,r in results
+                  for op in r.inventory if set(op.members).intersection(c.members)]
+        if (len(c.members)==1 and observed and len(observed)==len(c.scope_ids)
+                and {sid for sid,_,_ in observed}==set(c.scope_ids)
+                and all(ok and op.kind=='path' and op.operator=='S' and op.members==c.members
+                        and op==observed[0][1] for _,op,ok in observed)):
+            out.append(c)
+    return tuple(out)
+
+
 def propose_peer_notation_spans(scopes,event_read,matches,sources,*,rule_members,placements=()):
-    """Re-derive exclusive arc and hairpin roles from the exact native page."""
+    """Re-derive exclusive arc, hairpin and connector roles from the exact native page."""
     scopes,matches,placements=map(tuple,(scopes,matches,placements))
     kw=dict(rule_members=rule_members,placements=placements)
     return exclusive_annotation_spans((
         *propose_peer_arc_spans(scopes,event_read,matches,sources,**kw),
-        *propose_peer_hairpin_spans(scopes,event_read,matches,sources,**kw)))
+        *propose_peer_hairpin_spans(scopes,event_read,matches,sources,**kw),
+        *propose_peer_linear_spans(scopes,event_read,matches,sources,**kw)))
 
 def _column(s):
     return s.page, s.system, s.measure, s.region[0], s.region[2]
@@ -337,8 +422,9 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     Unknown auxiliary ink, unconfirmed crossing operations and ambiguous clocks abstain.
     A confirmed two-pass event ownership read excludes foreign paint only
     from receiving regions; original independent inventories are retained.
-    Optional native arc geometry permits positive same-part arc and hairpin accounting
-    without deciding tie/slur semantics or played durations. Optional native
+    Optional native arc geometry permits positive same-part arc, hairpin and
+    straight-connector accounting without deciding tie/slur/connector semantics
+    or played durations. Optional native
     attachment sources positively identify conventional ledger lines,
     attached articulations and engraved dynamics, not playback effects.
     Optional earlier-page reviewed text lanes re-derive literal lyric roles
@@ -432,6 +518,7 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         text_spans = tuple(c for c in text_spans if set(c.members)<=
                            set().union(*(text_roles[sid] for sid in c.scope_ids)))
         spans = exclusive_annotation_spans((*spans,*text_spans))
+    spans = _confirmed_linear_spans(spans,results)
     if spans:
         span_read = classify_annotation_crossings(scopes,results,crossings,spans,rule_members=aliases)
         crossings = span_read.unresolved
