@@ -51,6 +51,24 @@ class RegionRequest:
     reference: str
 
 @dataclass(frozen=True)
+class UnscopedReplay:
+    """Independently replayed paint outside the union of the regional fences.
+
+    This is relative to the canonical shared frame, not necessarily the page.
+    Membership is visual provenance, not a semantic or ownership claim.
+    """
+    document: str
+    page: int
+    frame: tuple[float,float,float,float]
+    scale: float
+    fences: tuple[tuple[str,tuple[float,float,float,float]],...]
+    inventory: tuple[PaintOperation,...]
+    shared_operation_ids: tuple[str,...]
+    paint_pixels: int
+    ink_pixels: int
+
+
+@dataclass(frozen=True)
 class BatchReplay:
     regions: tuple[tuple[str,RegionReplay],...]
     shared_groups: int
@@ -59,6 +77,7 @@ class BatchReplay:
     unscoped_paint_pixels: int = 0
     unscoped_ink_pixels: int = 0
     unscoped_operation_candidates: tuple[str,...] = ()
+    unscoped_replay: UnscopedReplay | None = None
 
 def _union_boxes(boxes):
     if not boxes:return None
@@ -353,17 +372,24 @@ class PdfPaintReplay:
                 x,y,r,b=_union_boxes([boxes[m] for m in op.members])
                 self._hints[i]=(x-1,y-1,r+1,b+1)
 
-    def audit_regions(self, requests):
+    def audit_regions(self, requests, *, identify_unscoped=False):
         """Share page-level group replay across independently fenced regions.
 
         Every region's predicted complement is rendered independently first.
         If it paints, fallback to exact local bisection. Only after a zero
         complement may shared group alpha identify a unique source in a
         region. Final regional replay must equal original exactly.
+
+        Opt in to independently isolate every operation painting outside the
+        union of the regional fences. This includes operations also observed
+        inside a region, even if they were fully accounted there. The exact
+        masked replay consumes the same bounded rendering budget. Without it,
+        unscoped_operation_candidates is only a list of unused stream IDs.
         """
         import fitz
         requests=tuple(requests)
-        if len({r.id for r in requests})!=len(requests) or not requests:
+        if (type(identify_unscoped) is not bool or not requests
+                or len({r.id for r in requests})!=len(requests)):
             raise ValueError('nonempty unique regional requests required')
         for req in requests:
             a=tuple(req.accepted_members)
@@ -443,9 +469,28 @@ class PdfPaintReplay:
         outside=~occupied
         used_ops={i for ops in inventories for i in ops}
         unscoped=tuple(op.id for i,op in enumerate(self.operations) if i not in used_ops)
+        paint_pixels=int(np.count_nonzero(outside&(original[:,:,1]>0)))
+        ink_pixels=int(np.count_nonzero(outside&(original[:,:,1]>original[:,:,0])))
+        outside_replay=None
+        if identify_unscoped:
+            # Search the entire stream, not just operations absent inside the
+            # fences. Alpha (rather than dark ink) retains white occluders.
+            active=[]
+            def visit_outside(lo,hi):
+                if lo==hi:return
+                if not np.any(outside & (self._render(frozenset(range(lo,hi)))[:,:,1]>0)):return
+                if hi-lo==1:active.append(lo);return
+                mid=(lo+hi)//2
+                visit_outside(lo,mid);visit_outside(mid,hi)
+            if outside.any():
+                visit_outside(0,len(self.operations))
+                if not np.array_equal(self._render(frozenset(active))[outside],original[outside]):
+                    raise UnsupportedReplay('unscoped inventory does not reproduce canonical frame')
+            outside_replay=UnscopedReplay(self.document,self.page,self.region,self.scale,
+                tuple((sid,r.region) for sid,r in results),tuple(self.operations[i] for i in active),
+                tuple(self.operations[i].id for i in active if i in used_ops),paint_pixels,ink_pixels)
         return BatchReplay(tuple(results),len(groups),tuple(requests[j].id for j in sorted(fallback)),self.render_count,
-            int(np.count_nonzero(outside&(original[:,:,1]>0))),
-            int(np.count_nonzero(outside&(original[:,:,1]>original[:,:,0]))),unscoped)
+            paint_pixels,ink_pixels,unscoped,outside_replay)
 
 
 

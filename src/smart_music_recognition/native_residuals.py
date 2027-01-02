@@ -7,7 +7,11 @@ resources; path topology buckets are deliberately coarse.
 """
 from dataclasses import dataclass
 from collections import defaultdict
+from math import isfinite
 from .glyph_evidence import GlyphKey
+from .native_pdf_inventory import UnscopedReplay
+
+UNSCOPED_REGION = "@unscoped-frame"
 
 
 @dataclass(frozen=True)
@@ -43,16 +47,23 @@ class ResidualGroup:
         return self.distinct_sources - self.partially_accounted_sources
 
 
-def collect_page_residuals(results,*,glyphs=(),paths=(),known_symbols=None,rule_members=None):
+def collect_page_residuals(results,*,glyphs=(),paths=(),known_symbols=None,rule_members=None,unscoped=None):
     """Build a page-specific inventory of unexplained operations.
 
     Inputs include all independently observed region operations, including
     already-accounted ones. Unknown member IDs stay opaque. Text-showing
     operations with several glyphs retain the entire ordered identity tuple.
     No source is made known just because its pixels overlap another source.
+
+    An optional independently replayed frame complement adds one unresolved
+    incidence per outside operation, including shared boundary operations.
+    It must be bound to the exact same regional fences, document and scale.
+    This scheduling incidence is not a physical measure or musical owner.
     """
     results=tuple(results);glyphs=tuple(glyphs);paths=tuple(paths)
-    if not results:return ()
+    if not results:
+        if unscoped is not None:raise ValueError('unscoped replay requires its regional fences')
+        return ()
     docs={r.document for _,r in results};pages={r.page for _,r in results}
     if len(docs)!=1 or len(pages)!=1 or len({i for i,_ in results})!=len(results):
         raise ValueError('unique regions from one exact PDF page required')
@@ -68,13 +79,34 @@ def collect_page_residuals(results,*,glyphs=(),paths=(),known_symbols=None,rule_
     if any(not isinstance(k,GlyphKey) or k.document!=doc or not isinstance(v,str) or not v.strip() for k,v in known.items()):
         raise ValueError('document-local symbol hypotheses required')
     rule_by={member for member in (rule_members or {}).values()}
+    inventories=[(sid,result.inventory,result.accounted) for sid,result in results]
+    if unscoped is not None:
+        if (not isinstance(unscoped,UnscopedReplay) or unscoped.document!=doc or unscoped.page!=page
+                or any(sid==UNSCOPED_REGION or r.scale!=unscoped.scale for sid,r in results)
+                or dict(unscoped.fences)!={sid:r.region for sid,r in results}
+                or len(unscoped.fences)!=len(results)):
+            raise ValueError('unscoped replay must match exact regional fences')
+        frame=unscoped.frame
+        if (len(frame)!=4 or not all(isfinite(q) for q in (*frame,unscoped.scale))
+                or not frame[0]<frame[2] or not frame[1]<frame[3] or unscoped.scale<=0
+                or any(not (frame[0]<=r.region[0]<r.region[2]<=frame[2]
+                            and frame[1]<=r.region[1]<r.region[3]<=frame[3]) for _,r in results)
+                or type(unscoped.paint_pixels) is not int or type(unscoped.ink_pixels) is not int
+                or not 0<=unscoped.ink_pixels<=unscoped.paint_pixels
+                or bool(unscoped.paint_pixels)!=bool(unscoped.inventory)):
+            raise ValueError('inconsistent unscoped frame or paint inventory')
+        inside={op.id for _,ops,_ in inventories for op in ops}
+        shared=tuple(op.id for op in unscoped.inventory if op.id in inside)
+        if shared!=unscoped.shared_operation_ids:
+            raise ValueError('unscoped shared operation membership differs')
+        inventories.append((UNSCOPED_REGION,unscoped.inventory,()))
     grouped={}; member_owner={}
-    for sid,result in results:
-        ids=[op.id for op in result.inventory]
-        if (len(set(ids))!=len(ids) or len(set(result.accounted))!=len(result.accounted)
-                or not set(result.accounted)<=set(ids)):
+    for sid,inventory,accounted in inventories:
+        ids=[op.id for op in inventory]
+        if (len(set(ids))!=len(ids) or len(set(accounted))!=len(accounted)
+                or not set(accounted)<=set(ids)):
             raise ValueError('invalid independent inventory or claims')
-        for op in result.inventory:
+        for op in inventory:
             # Direct source ordinals are exclusive even across disjoint
             # regional inventories. Opaque operations may have no members.
             if len(set(op.members))!=len(op.members):
@@ -85,7 +117,7 @@ def collect_page_residuals(results,*,glyphs=(),paths=(),known_symbols=None,rule_
             if op.id not in grouped:grouped[op.id]=[op,[],[]]
             acc=grouped[op.id]
             if acc[0]!=op:raise ValueError('source operation changed across scopes')
-            acc[1 if op.id not in result.accounted else 2].append(sid)
+            acc[1 if op.id not in accounted else 2].append(sid)
     out=[]
     for op,missing,claimed in grouped.values():
         if not missing:continue
@@ -119,14 +151,21 @@ def rank_residual_groups(operations):
     operations=tuple(operations)
     if len({(o.document,o.page,o.operation_id) for o in operations})!=len(operations):
         raise ValueError('duplicate source operation')
-    by=defaultdict(list)
+    by=defaultdict(list); member_owner={}
     for o in operations:
         missing=set(o.unresolved_regions); claimed=set(o.accounted_regions)
         if (not missing or missing & claimed
                 or len(missing)!=len(o.unresolved_regions)
                 or len(claimed)!=len(o.accounted_regions)):
             raise ValueError("inconsistent residual region accounting")
-    for o in operations:by[o.family,o.signature,o.known_symbols].append(o)
+        if not o.signature or o.signature[0]!=o.document:
+            raise ValueError('residual signature must preserve document provenance')
+        if len(set(o.members))!=len(o.members):
+            raise ValueError('duplicate atomic source member')
+        for member in o.members:
+            if member_owner.setdefault((o.document,o.page,member),o.operation_id)!=o.operation_id:
+                raise ValueError('source member aliases distinct paint operations')
+        by[o.family,o.signature,o.known_symbols].append(o)
     out=[]
     for (family,signature,labels),ops in by.items():
         ops=sorted(ops,key=lambda o:(o.document,o.page,o.operation_id))
