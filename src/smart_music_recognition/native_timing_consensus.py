@@ -36,7 +36,7 @@ class ScopedPartTiming:
 
 @dataclass(frozen=True)
 class ScopedSlashTiming:
-    """Independent written slash/rest cursor; no invented NativeEvent or pitch."""
+    """Independent written slash or mixed cursor; never invent pitch for a slash."""
     scope: MeasureScope
     document: str
     screen: SlashRhythmScreen
@@ -45,40 +45,94 @@ class ScopedSlashTiming:
 
 
 def _slash_clocks(row,matches,capacity,spacing):
-    from .native_slash_rhythm import SLASH,OPEN_SLASH,FLAGS,RESTS
+    from .glyph_relations import ACCIDENTALS
+    from .native_events import NativeEvent
+    from .native_slash_rhythm import SLASH,OPEN_SLASH,FLAGS,RESTS,DOT
     s=row.scope; screen=row.screen
     if (not isinstance(s,MeasureScope) or not isinstance(screen,SlashRhythmScreen)
-            or screen.status!='unique-ordinary-slash-candidate' or not row.basis.strip()
-            or not screen.events or not s.staffs or len(set(s.staffs))!=len(s.staffs)):
+            or screen.status not in ('unique-ordinary-slash-candidate','unique-mixed-slash-candidate')
+            or not row.basis.strip() or not row.document
+            or not screen.events or not s.staffs or len(set(s.staffs))!=len(s.staffs)
+            or (screen.status=='unique-mixed-slash-candidate')!=any(e.native is not None for e in screen.events)
+            or not any(e.head is not None for e in screen.events)):
         raise ValueError('independently complete slash cursor required')
     stems=dict(row.stem_members)
     if len(stems)!=len(row.stem_members):raise ValueError('duplicate slash stem identity')
-    glyphs=set();paints=set();used_stems=set();attacks={};points=[]
+    glyphs=set();paints=set();beams=set();used_stems=set();attacks={};points=[]
+    def stem(source):
+        atom=stems.get(source)
+        if (not isinstance(atom,str) or not atom.startswith('paint:') or not atom[6:].isdigit()
+                or int(atom[6:])<=0 or int(atom[6:]) in paints or source in used_stems):
+            raise ValueError('exclusive stem paint required')
+        paints.add(int(atom[6:]));used_stems.add(source)
+    def mark(i,labels):
+        m=matches.get(i)
+        if (type(i) is not int or i in glyphs or m is None or m.status!='preferred'
+                or m.preferred not in labels or any(a[0]!=m.preferred for a in m.alternatives)
+                or m.page!=s.page or m.occurrence.key.document!=row.document or m.box is None
+                or not (s.region[0]<=m.box[0]<m.box[2]<=s.region[2]
+                        and s.region[1]<=m.box[1]<m.box[3]<=s.region[3])):
+            raise ValueError('exact exclusive rhythmic source required')
+        glyphs.add(i);return m
     for staff in s.staffs:
         cursor=F(0);prev=None;events=[e for e in screen.events if e.staff==staff]
         if not events:raise ValueError('complete physical slash staff required')
         for e in events:
             if ((e.document,e.page,e.scope_id)!=(row.document,s.page,s.id)
-                    or e.native is not None or e.onset!=cursor or e.duration<=0
-                    or (e.head is None)==(e.rest is None)):
-                raise ValueError('invalid slash/rest cursor')
-            def mark(i,labels):
-                m=matches.get(i)
-                if (type(i) is not int or i in glyphs or m is None or m.status!='preferred'
-                        or m.preferred not in labels or any(a[0]!=m.preferred for a in m.alternatives)
-                        or m.page!=s.page or m.occurrence.key.document!=row.document or m.box is None
-                        or not (s.region[0]<=m.box[0]<m.box[2]<=s.region[2]
-                                and s.region[1]<=m.box[1]<m.box[3]<=s.region[3])):
-                    raise ValueError('exact exclusive slash source required')
-                glyphs.add(i);return m
-            if e.head is not None:
+                    or e.onset!=cursor or e.duration<=0
+                    or sum(q is not None for q in (e.head,e.rest,e.native))!=1):
+                raise ValueError('invalid slash/rest/mixed cursor')
+            if e.native is not None:
+                n=e.native
+                if (not isinstance(n,NativeEvent) or (n.page,n.staff,n.measure)!=(s.page,staff,s.measure)
+                        or n.rest_id is not None or not n.heads or n.rhythm.conflicts
+                        or n.rhythm.durations!=(e.duration,) or not n.rhythm.coverage_references
+                        or any(h.accidental_conflict for h in n.heads)
+                        or e.stem is not None or e.flag is not None or e.direction is not None
+                        or e.whole_measure_rest or e.slash_open):
+                    raise ValueError('invalid independent pitched event in mixed clock')
+                heads=[mark(i,('notehead.filled','notehead.open','notehead.whole')) for i in n.head_ids]
+                flags=[mark(i,FLAGS) for i in n.rhythm.flag_sources]
+                for i in n.rhythm.dot_sources:mark(i,(DOT,))
+                for h in n.heads:
+                    for i in h.accidental_sources:mark(i,ACCIDENTALS)
+                if n.stem is not None:
+                    if n.direction not in ('up','down') or any(h.preferred=='notehead.whole' for h in heads):
+                        raise ValueError('invalid independent pitched stem')
+                    stem(n.stem)
+                elif n.direction is not None or any(h.preferred!='notehead.whole' for h in heads):
+                    raise ValueError('missing independent pitched stem')
+                paths=n.rhythm.primary_beams+n.rhythm.secondary_beams
+                if any(type(i) is not int or i<1 for i in paths):raise ValueError('invalid beam paint')
+                beams.update(paths)
+                families={h.preferred for h in heads}
+                if (len(families)!=1 or len(flags)>1 or flags and paths
+                        or len(n.rhythm.primary_beams)>1 or len(n.rhythm.secondary_beams)>1
+                        or n.rhythm.secondary_beams and not n.rhythm.primary_beams
+                        or paths and families!={'notehead.filled'}
+                        or flags and families!={'notehead.filled'}
+                        or len(n.rhythm.dot_sources) not in (0,len(heads))):
+                    raise ValueError('conflicting pitched written roles')
+                # Independently re-derive the exact ordinary value from the
+                # accepted head family and positive flag/beam/dot inventory.
+                # Meter capacity alone must not validate invented durations.
+                family=next(iter(families))
+                base=(F(4) if family=='notehead.whole' else F(2) if family=='notehead.open'
+                    else FLAGS[flags[0].preferred] if flags else F(1,4) if n.rhythm.secondary_beams
+                    else F(1,2) if paths else F(1))
+                dotted=bool(n.rhythm.dot_sources)
+                if n.rhythm.base_options!=(base,) or n.rhythm.dots!=(int(dotted),):
+                    raise ValueError('pitched written duration differs from owned marks')
+                x=min(h.box[0] for h in heads)
+                if not isfinite(n.x) or abs(n.x-x)>1e-6:raise ValueError('pitched x differs from glyphs')
+                duration=n.rhythm.durations[0]
+                attacks[n.head_ids[0]]=(x,cursor);points.append((staff,x,cursor))
+            elif e.head is not None:
                 m=mark(e.head,(OPEN_SLASH if e.slash_open else SLASH,))
-                atom=stems.get(e.stem)
-                if (not atom or not atom.startswith('paint:') or atom in paints or e.stem in used_stems
-                        or e.direction not in ('up','down') or e.whole_measure_rest
+                stem(e.stem)
+                if (e.direction not in ('up','down') or e.whole_measure_rest
                         or e.slash_open and e.flag is not None):
                     raise ValueError('exclusive slash stem required')
-                paints.add(atom);used_stems.add(e.stem)
                 duration=F(2) if e.slash_open else FLAGS[mark(e.flag,FLAGS).preferred] if e.flag is not None else F(1)
                 # Compare the same physical left edge as ordinary head clocks.
                 x=m.box[0];attacks[e.head]=(x,cursor);points.append((staff,x,cursor))
@@ -97,14 +151,15 @@ def _slash_clocks(row,matches,capacity,spacing):
                 raise ValueError('slash timing contradicts written evidence or order')
             cursor+=e.duration;prev=x
         if cursor!=capacity:raise ValueError('incomplete independent slash measure')
-    if set(stems)!=used_stems or not attacks or any(e.staff not in s.staffs for e in screen.events):
-        raise ValueError('missing or foreign slash ownership')
+    if (set(stems)!=used_stems or not attacks or any(e.staff not in s.staffs for e in screen.events)
+            or paints&beams):
+        raise ValueError('missing, foreign or competing slash ownership')
     for j,(a,x,t) in enumerate(points):
         for b,y,u in points[j+1:]:
             if a!=b and ((t==u and abs(x-y)>1.2*spacing) or (t!=u and abs(x-y)<=.35*spacing)
                          or (t<u and x-y>.35*spacing) or (t>u and y-x>.35*spacing)):
                 raise ValueError('incompatible independent slash staff geometry')
-    return (attacks,),glyphs,paints,used_stems
+    return (attacks,),glyphs,paints|beams,used_stems
 
 
 @dataclass(frozen=True)

@@ -78,8 +78,8 @@ staves count as one part and must have complete, compatible staff
 cursors. A second independent part and positive contradictions of all
 competing target interpretations are still required. A slash candidate
 does not assert the target's pitch, voice, playback or export
-eligibility. Only ordinary slash/rest parts are admitted by this
-adapter; mixed pitched/slash parts, dots, beams, tuplets, unsupported
+eligibility. The same adapter also admits bounded ordinary mixed pitched/slash/rest
+parts, as described below. Tuplets, slash dots and beams, unsupported
 overlaps and unresolved glyphs remain outside the peer-clock grammar.
 
 The synthetic peer fixtures cover exclusive slash placement, flag
@@ -90,3 +90,57 @@ identities fixed across baseline and candidate runs, keep calibration
 pages separate from evaluation pages, and adjudicate newly preferred
 target paths from the original visual source before measuring exact
 agreement.
+
+## Mixed pitched and slash peer clocks
+
+A complete physical part-measure can now contain ordinary pitched events
+and slashes, in the same staff or in separate staves of one instrument.
+The page timing reviewer reuses the bounded mixed slash rhythm screen,
+without passing any prior peer preference or reviewed export result. Each
+pitched head must have exactly the independently validated source staff,
+step and stem membership of its native event. Pitched event roles cannot
+compete with confirmed text/annotation roles, structural rules, or the
+slash sources. Every flag is independently checked against all possible
+ordinary and slash stem tips using the physical staff spacing; a positive
+owner must agree with the resulting exclusive relation. Unassigned
+rhythmic marks, incomplete source replays and unresolved source identities
+remain blockers.
+
+A second written-clock check rederives each ordinary pitched value from
+the owned head family and flag/beam/dot inventory; even a complete meter
+cannot validate a fabricated duration. Slashes remain unpitched, and
+ordinary pitched events retain source-linked staff positions without any
+new pitch interpretation. Beam/stem paint uses a single atomic identity
+namespace. Each staff must consume the exact capacity with compatible
+onset geometry, and the part counts once in the peer vote, whether it has
+one or several staves. This experimental increment supports ordinary
+one-voice-per-staff music only; mixed tuplets, slash dots, slash beams and
+other unsupported symbols still abstain. No playback or export is implied.
+
+Original synthetic regressions cover pitched/slash alternation, flags
+owned by either head family, positive ordinary note dots and complete
+beam-group membership, incorrect ordinary staff-step claims, a flag
+moved to a competing slash, missing pitched events, invented durations
+that nevertheless fill the meter, and multi-staff mixed ownership with
+only one independent vote. These tests are controlled source-geometry
+and semantic inventory experiments, not evidence of full-score accuracy.
+
+A paired feasibility comparison used three pages of one authorized
+orchestral source, with the same frozen earlier-page glyph identities,
+physical layout, source accounting and target scopes in both versions.
+Two pages repeat prior development evaluations; one additional page was
+fixed before this comparison. The first header-dependent bar is excluded.
+Across 72 target scopes and 168 peer attempts, independent clock
+candidates increased from 83 to 87; the four newly admitted scopes are
+mixed pitched/slash parts. Visual coverage was unchanged (55 of 156
+part-measures had complete-mask candidates), and the two existing
+conditional target preferences remained unchanged. A subsequent visual
+check of the four newly admitted regions against the original score
+agreed with all 32 event class / written onset / duration candidates
+(eight full staff cursors); the parts repeat the same rhythmic pattern,
+so these are not 32 independent generalization observations. This
+establishes additional source-owned written-clock coverage, not
+calibrated rhythmic accuracy, pitch recognition, export readiness or
+PlayScore 2 parity. The sample is from one previously studied document,
+not a held-out document corpus. No private sources or derived score data
+are published.

@@ -22,7 +22,8 @@ from .native_tuplet_screen import (TupletStaffScreen, TupletTiming, _decode,
                                   _prepare_tuplet_scope, _screen_native_tuplet_measure)
 from .native_tuplets import BracketPlacement
 from .native_arcs import read_native_arcs
-from .native_peer_auxiliary import derive_peer_auxiliary_roles, auxiliary_scope_claims, derive_peer_slash_reads
+from .native_peer_auxiliary import (derive_peer_auxiliary_roles, auxiliary_scope_claims, derive_peer_slash_reads,
+    _source_context, _validated_event_heads)
 from .native_slash_rhythm import _screen_slash_rhythm, slash_flag_geometry
 from .native_rhythmic_slashes import SLASH_HEADS
 from .native_peer_text import propose_peer_text_spans, confirmed_text_members
@@ -341,8 +342,8 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     Optional earlier-page reviewed text lanes re-derive literal lyric roles
     from the independent page geometry and exact atomic replay. No result
     of a previous consensus can be supplied as a peer clock. With independent
-    attachment sources, complete ordinary slash/rest peers may vote without
-    assigning a pitch to the slash.
+    attachment sources, complete ordinary or mixed pitched/slash/rest peers may
+    vote without assigning a pitch to the slash.
     """
     scopes, results, matches, placements = map(tuple, (scopes, results, matches, placements))
     cap = F(capacity)
@@ -493,6 +494,7 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     attempts = []
     slash_reads=derive_peer_slash_reads(scopes,event_read,matches,placements,attachment_sources,rule_members=aliases) if (
         attachment_sources is not None and any(m.preferred in SLASH_HEADS for m in matches)) else ()
+    native_head_valid=None
     for peer in sorted(columns[_column(s)], key=lambda q:q.part_id):
         if peer.id == s.id: continue
         sid = peer.id; r = rs[sid]
@@ -505,8 +507,8 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         slash_marks=[g for g in matches if f'glyph:{g.operation_id}' in members and
                      (g.preferred in SLASH_HEADS or any(a[0] in SLASH_HEADS for a in g.alternatives))]
         if slash_marks and attachment_sources is not None:
-            # First support only independent, ordinary slash/rest parts. Mixed
-            # pitched/slash parts, slash tuplets and foreign overlap abstain.
+            # Independently complete ordinary or mixed slash parts only.
+            # Slash tuplets and foreign overlap still abstain.
             if placed[sid] or foreign[sid] or any(not op.members or op.kind not in ('text','path') for op in r.inventory):
                 abstain('unresolved-slash-scope');continue
             confirmed=auxiliary[sid]|span_roles[sid]
@@ -520,8 +522,37 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
                 abstain('unresolved-slash-competing-role');continue
             flag_marks=[g for g in matches if f'glyph:{g.operation_id}' in members and
                         (g.preferred in FLAGS or any(a[0] in FLAGS for a in g.alternatives))]
-            if any(slash_flag_geometry(g,st.rule,st.direction,spacing) for g in flag_marks
-                   for h in attachment_sources.heads for p in h.positions for st in p.stems):
+            # An ordinary flag may participate in a mixed clock only when
+            # its positive owner agrees with independent stem geometry and
+            # no possible slash stem competes for it. Never reassign it merely
+            # to make the measure fit.
+            local_pitched=tuple(e for e in event_read.events if
+                any(f'glyph:{i}' in members for i in e.head_ids))
+            if local_pitched:
+                if native_head_valid is None:
+                    head_by,rule_by,physical_owners=_source_context(scopes,matches,attachment_sources)
+                    native_head_valid=_validated_event_heads(event_read,attachment_sources,head_by,rule_by,physical_owners)
+                if any(i not in native_head_valid or native_head_valid[i][2]!=e or native_head_valid[i][3]!=peer
+                       for e in local_pitched for i in e.head_ids):
+                    abstain('unresolved-mixed-head-ownership');continue
+                try:
+                    local_roles(peer,local_pitched)
+                except ValueError:
+                    abstain('unresolved-mixed-source-role');continue
+            rule_by={q.source:q for q in attachment_sources.rules}
+            flag_conflict=False; slash_flags={}
+            for g in flag_marks:
+                owners=[e for e in local_pitched if g.operation_id in e.rhythm.flag_sources]
+                ordinary={(st.rule.source,st.direction) for h in attachment_sources.heads
+                    for p in h.positions for st in p.stems
+                    if slash_flag_geometry(g,st.rule,st.direction,attachment_sources.staves[p.staff].spacing)}
+                slash={(p.stem,p.direction) for read in slash_reads for p in read.candidates
+                    if slash_flag_geometry(g,rule_by[p.stem],p.direction,attachment_sources.staves[p.staff].spacing)}
+                if (owners and (len(owners)!=1 or ordinary!={(owners[0].stem,owners[0].direction)} or slash)
+                        or not owners and (ordinary or len(slash)!=1)):
+                    flag_conflict=True;break
+                if not owners:slash_flags[g.operation_id]=next(iter(slash))
+            if flag_conflict:
                 abstain('unresolved-slash-competing-flag');continue
             try:
                 out=_screen_slash_rhythm(peer,r,crossings,slash_reads,matches,attachment_sources.rules,
@@ -529,10 +560,14 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
                         *peer.structural_rules,*(r0.source for r0 in attachment_sources.rules))},
                     filled_slash_ids=tuple(g.operation_id for g in slash_marks if g.preferred=='notehead.slash'),
                     open_slash_ids=tuple(g.operation_id for g in slash_marks if g.preferred=='notehead.slash.open'),
-                    rest_read=rest_read,reference=basis,_confirmed_auxiliary=confirmed)
-                if out.status!='unique-ordinary-slash-candidate':
+                    rest_read=rest_read,pitched_read=event_read if local_pitched else None,
+                    reference=basis,_confirmed_auxiliary=confirmed)
+                if out.status not in ('unique-ordinary-slash-candidate','unique-mixed-slash-candidate'):
                     abstain(out.status);continue
-                clock=ScopedSlashTiming(peer,r.document,out,basis,tuple((e.stem,canonical(e.stem)) for e in out.events if e.stem))
+                if {e.flag:(e.stem,e.direction) for e in out.events if e.flag is not None}!=slash_flags:
+                    abstain('unresolved-slash-flag-geometry');continue
+                stems=tuple(e.native.stem if e.native is not None else e.stem for e in out.events)
+                clock=ScopedSlashTiming(peer,r.document,out,basis,tuple((stem,canonical(stem)) for stem in stems if stem))
                 _slash_clocks(clock,match_by,cap,spacing)
             except ValueError:
                 abstain('unresolved-slash-clock-source');continue

@@ -42,6 +42,23 @@ def slash_fixture(*,mark=True):
     return a,PeerAttachmentSources(tuple(heads),tuple(staves),tuple(rules))
 
 
+def mixed_fixture(*,pitched=(102,)):
+    a,sources=slash_fixture(mark=False)
+    ordinary={e.head_ids[0]:e for e in fixture()['event_read'].events if e.staff==1}
+    matches={g.operation_id:g for g in a['matches']};rules={r.source:r for r in sources.rules}
+    events=[]
+    for i in pitched:
+        event=ordinary[i];x=event.x
+        matches[i]=gm(i,'notehead.filled',(x,130,x+8,138))
+        rules[event.stem]=replace(rules[event.stem],y1=134)
+        events.append(replace(event,heads=(replace(event.heads[0],step=4),)))
+    a.update(matches=tuple(matches.values()),event_read=replace(a['event_read'],
+        events=a['event_read'].events+tuple(events)))
+    bounds={i:(BarBoundary(0,(),'left-edge'),BarBoundary(140,(),'right-edge')) for i in range(3)}
+    heads=place_vector_heads(a['matches'],tuple(rules.values()),sources.staves,page=2,boundaries=bounds)
+    return a,replace(sources,heads=tuple(heads),rules=tuple(rules.values()))
+
+
 class IndependentSlashPeerTests(unittest.TestCase):
     def test_slash_part_supplies_independent_clock_without_pitch(self):
         a,sources=slash_fixture()
@@ -135,6 +152,133 @@ class IndependentSlashPeerTests(unittest.TestCase):
         self.assertEqual((events[-1].staff,events[-1].whole_measure_rest,events[-1].duration),(3,True,F(5,2)))
         self.assertTrue(all(len({p for p,_ in e.peers})==2 for e in out.review.audits[out.review.preferred_index]))
         a['rest_read']=replace(a['rest_read'],placements=())
+        self.assertIsNone(review_timing_from_page(**a,attachment_sources=sources).peers[0].clock)
+
+    def test_mixed_part_supplies_independent_clock_with_slash_or_pitched_flag(self):
+        for pitched in ((102,),(101,),(101,103)):
+            with self.subTest(pitched=pitched):
+                a,sources=mixed_fixture(pitched=pitched)
+                r=review_timing_from_page(**a,attachment_sources=sources)
+                self.assertEqual(r.status,'conditional-peer-preference')
+                clock=r.peers[0].clock
+                self.assertIsInstance(clock,ScopedSlashTiming)
+                self.assertEqual(clock.screen.status,'unique-mixed-slash-candidate')
+                self.assertEqual([(e.onset,e.duration) for e in clock.screen.events],
+                                 [(F(0),F(1,2)),(F(1,2),F(1)),(F(3,2),F(1))])
+                self.assertEqual(tuple(e.native.head_ids[0] for e in clock.screen.events if e.native),pitched)
+                self.assertTrue(all(e.native is None for e in clock.screen.events if e.head is not None))
+                self.assertTrue(all(h.pitch is None for e in clock.screen.events if e.native for h in e.native.heads))
+                self.assertEqual(r.target.screen.paths[r.review.preferred_index].elapsed,(F(1,2),F(1),F(1)))
+
+    def test_mixed_pitched_geometry_must_agree_with_event(self):
+        a,sources=mixed_fixture()
+        ev=a['event_read'];events=tuple(replace(e,heads=(replace(e.heads[0],step=5),))
+            if e.staff==1 else e for e in ev.events)
+        a['event_read']=replace(ev,events=events)
+        r=review_timing_from_page(**a,attachment_sources=sources)
+        self.assertIsNone(r.peers[0].clock)
+        self.assertEqual(r.peers[0].status,'unresolved-mixed-head-ownership')
+
+    def test_mixed_ordinary_flag_must_be_exclusively_owned(self):
+        a,sources=mixed_fixture(pitched=(101,))
+        # Preserve positive identity and replay but move the flag to the next slash tip.
+        a['matches']=tuple(gm(g.operation_id,g.preferred,(53,105,60,125),(53,105))
+            if g.operation_id==111 else g for g in a['matches'])
+        r=review_timing_from_page(**a,attachment_sources=sources)
+        self.assertIsNone(r.peers[0].clock)
+        self.assertEqual(r.peers[0].status,'unresolved-slash-competing-flag')
+
+    def test_mixed_part_abstains_on_missing_or_unrecognized_pitched_event(self):
+        a,sources=mixed_fixture()
+        a['event_read']=replace(a['event_read'],events=tuple(e for e in a['event_read'].events if e.staff!=1))
+        r=review_timing_from_page(**a,attachment_sources=sources)
+        self.assertIsNone(r.peers[0].clock)
+        self.assertIsNone(r.review.preferred_index)
+
+    def test_mixed_clock_accepts_positive_pitched_dot_only_with_exclusive_role(self):
+        a,sources=mixed_fixture()
+        dot=gm(777,'dot.augmentation',(56,128,58,130))
+        flag=gm(778,'flag.eighth',(103,105,110,125),(103,105))
+        a['matches']+=(dot,flag)
+        a=add_op(a,1,PaintOperation('positive-dot','Tj','text',('glyph:777',)))
+        a=add_op(a,1,PaintOperation('positive-slash-flag','Tj','text',('glyph:778',)))
+        read=a['event_read'];a['event_read']=replace(read,events=tuple(
+            replace(e,rhythm=replace(e.rhythm,dots=(1,),dot_sources=(777,))) if e.staff==1 else e
+            for e in read.events))
+        result=review_timing_from_page(**a,attachment_sources=sources)
+        clock=result.peers[0].clock
+        self.assertIsInstance(clock,ScopedSlashTiming)
+        self.assertEqual([e.duration for e in clock.screen.events],[F(1,2),F(3,2),F(1,2)])
+        # The second instrument disagrees at the final attack. That column
+        # supplies no consensus evidence; the independent clock is not altered.
+        self.assertIn(3,result.review.uncorroborated)
+        a['event_read']=replace(a['event_read'],unresolved_relations=(777,))
+        self.assertIsNone(review_timing_from_page(**a,attachment_sources=sources).peers[0].clock)
+
+    def test_mixed_pitched_beam_group_requires_complete_positive_membership(self):
+        a,sources=mixed_fixture(pitched=(102,103))
+        a['matches']=tuple(g for g in a['matches'] if g.operation_id!=111)
+        sid,r=a['results'][1];r=replace(r,inventory=tuple(o for o in r.inventory if o.id!='g111'),
+                                      accounted=tuple(i for i in r.accounted if i!='g111'))
+        a['results']=(a['results'][0],(sid,r),a['results'][2])
+        for i,x in ((777,56),(778,106)):
+            a['matches']+=(gm(i,'dot.augmentation',(x,128,x+2,130)),)
+            a=add_op(a,1,PaintOperation(f'positive-dot-{i}','Tj','text',(f'glyph:{i}',)))
+        a=add_op(a,1,PaintOperation('positive-beam','f','path',('paint:880',)))
+        ev=a['event_read'];stems=tuple(e.stem for e in ev.events if e.staff==1)
+        a['event_read']=replace(ev,events=tuple(
+            replace(e,rhythm=replace(e.rhythm,base_options=(F(1,2),F(1,4)),dots=(1,),
+                basis='beam-lower-bound',primary_beams=(880,),primary_members=((880,stems),),
+                dot_sources=(777 if e.head_ids==(102,) else 778,))) if e.staff==1 else e
+            for e in ev.events))
+        result=review_timing_from_page(**a,attachment_sources=sources)
+        clock=result.peers[0].clock
+        self.assertIsInstance(clock,ScopedSlashTiming)
+        self.assertEqual([e.duration for e in clock.screen.events],[F(1),F(3,4),F(3,4)])
+        self.assertIsNone(result.review.preferred_index)
+        a['event_read']=replace(a['event_read'],events=tuple(replace(e,rhythm=replace(e.rhythm,
+            primary_members=((880,(e.stem,)),))) if e.head_ids==(103,) else e for e in a['event_read'].events))
+        self.assertIsNone(review_timing_from_page(**a,attachment_sources=sources).peers[0].clock)
+
+    def test_mixed_clock_cannot_invent_written_values_to_fill_capacity(self):
+        a,sources=mixed_fixture(pitched=(102,103))
+        ev=a['event_read'];events=[]
+        for e in ev.events:
+            if e.staff==1:
+                # No positive flags or dots: replacing two quarter values
+                # by an eighth and a dotted quarter still totals two beats.
+                rhythm=replace(e.rhythm,base_options=(F(1,2),) if e.head_ids==(102,) else (F(1),),
+                               dots=(0,) if e.head_ids==(102,) else (1,))
+                e=replace(e,rhythm=rhythm)
+            events.append(e)
+        a['event_read']=replace(ev,events=tuple(events))
+        r=review_timing_from_page(**a,attachment_sources=sources)
+        self.assertIsNone(r.peers[0].clock)
+        self.assertEqual(r.peers[0].status,'unresolved-slash-clock-source')
+
+    def test_mixed_parallel_staves_count_as_one_part(self):
+        a,sources=slash_fixture(mark=False)
+        t,p,q=a['scopes'];p=replace(p,staffs=(1,2),region=(0,100,140,300))
+        a['scopes']=(t,p)
+        (sid0,r0),(sid1,r1),(sid2,r2)=a['results']
+        # The structural bar atom is shared by the two original fences;
+        # it appears once in the joined complete part inventory.
+        r=replace(r1,region=p.region,inventory=r1.inventory+r2.inventory[1:],
+                  accounted=r1.accounted+r2.accounted[1:],accounted_rules=r1.accounted_rules+r2.accounted_rules)
+        a['results']=((sid0,r0),(p.id,r))
+        a['ownership']=replace(a['ownership'],bindings=tuple(replace(b,part_id='P',part_staff=2)
+            if b.staff==2 else b for b in a['ownership'].bindings))
+        # Positive flag geometry for the pitched companion's stem tip.
+        a['matches']=tuple(gm(g.operation_id,g.preferred,(18,210,25,230),(18,210))
+            if g.operation_id==211 else g for g in a['matches'])
+        result=review_timing_from_page(**a,attachment_sources=sources)
+        self.assertIsNone(result.review.preferred_index)
+        clock=result.peers[0].clock
+        self.assertIsInstance(clock,ScopedSlashTiming)
+        self.assertEqual(clock.scope.staffs,(1,2))
+        self.assertEqual([e.staff for e in clock.screen.events if e.native],[2,2,2])
+        # Missing one physical companion event prevents that part voting.
+        a['event_read']=replace(a['event_read'],events=tuple(e for e in a['event_read'].events if e.head_ids!=(202,)))
         self.assertIsNone(review_timing_from_page(**a,attachment_sources=sources).peers[0].clock)
 
     def test_public_slash_screen_does_not_accept_confirmed_override(self):
