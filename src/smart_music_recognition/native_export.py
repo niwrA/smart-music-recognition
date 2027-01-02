@@ -2,12 +2,11 @@
 from dataclasses import dataclass
 from fractions import Fraction
 from math import lcm
-from pathlib import Path
 import xml.etree.ElementTree as ET
 from .native_score import validate_part_measure, source_id
 from .pitch_context import TOP
 from .native_export_guard import validate_export_source_matrix, verify_native_musicxml, verify_native_mxl
-from .mxl_container import pack_musicxml
+from .mxl_container import write_verified_musicxml
 
 CLEFS={"treble-clef":("G",2),"bass-clef":("F",4),"alto-clef":("C",3),"tenor-clef":("C",4)}
 TYPES={Fraction(4):"whole",Fraction(2):"half",Fraction(1):"quarter",
@@ -116,10 +115,5 @@ def _write_event(mm,e,div,voice):
         _sub(n,"staff",e.binding.part_staff)
 
 def write_native_score(path,parts,*,measure_numbers,expected_part_ids,scope_reference,title=None):
-    path=Path(path);xml=musicxml_bytes(parts,measure_numbers=measure_numbers,expected_part_ids=expected_part_ids,scope_reference=scope_reference,title=title)
-    if path.suffix.lower()==".mxl":
-        data=pack_musicxml(xml)
-        verify_native_mxl(data,xml)
-        path.write_bytes(data)
-    elif path.suffix.lower() in (".xml",".musicxml"):path.write_bytes(xml)
-    else:raise ValueError("MusicXML or MXL extension required")
+    xml=musicxml_bytes(parts,measure_numbers=measure_numbers,expected_part_ids=expected_part_ids,scope_reference=scope_reference,title=title)
+    write_verified_musicxml(path,xml,verify_mxl=verify_native_mxl)

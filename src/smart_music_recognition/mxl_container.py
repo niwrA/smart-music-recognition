@@ -1,5 +1,7 @@
 """MusicXML 4.0 packaging and bounded, explicit comparator input selection."""
 from io import BytesIO
+import os
+import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 import zipfile
@@ -23,9 +25,16 @@ def pack_musicxml(xml):
     manifest = ET.tostring(root, encoding='utf-8', xml_declaration=True)
     buf = BytesIO()
     with zipfile.ZipFile(buf, 'w') as archive:
-        archive.writestr('mimetype', MXL_MIME, compress_type=zipfile.ZIP_STORED)
-        archive.writestr(CONTAINER, manifest, compress_type=zipfile.ZIP_DEFLATED)
-        archive.writestr(SCORE, xml, compress_type=zipfile.ZIP_DEFLATED)
+        for name, payload, compression in (
+                ('mimetype', MXL_MIME, zipfile.ZIP_STORED),
+                (CONTAINER, manifest, zipfile.ZIP_DEFLATED),
+                (SCORE, xml, zipfile.ZIP_DEFLATED)):
+            # Fixed ZIP metadata: recognition evidence must not depend on clock
+            # or platform. The first member has no extra field or compression.
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = 0o600 << 16
+            archive.writestr(info, payload, compress_type=compression)
     return buf.getvalue()
 
 
@@ -94,3 +103,48 @@ def read_musicxml_payload(path, *, max_score_bytes=_DEFAULT_LIMIT):
     if ET.fromstring(xml).tag.rsplit('}', 1)[-1] != 'score-partwise':
         raise ValueError('score-partwise comparison input required')
     return xml
+
+
+def write_verified_musicxml(path, xml, *, verify_mxl):
+    """Publish an already musically verified XML payload via same-directory replace.
+
+    MXL must pass the caller's independent strict container verifier before
+    staging. The staged file is then parsed through the consumer reader and
+    must reproduce the exact XML bytes before replacing the destination.
+    No destination is truncated on validation, write, or replacement failure.
+    Atomic replacement is per file, not a transaction across score formats;
+    directory crash durability and concurrent-writer arbitration are not
+    guaranteed. Temporary files are private and removed on ordinary failure.
+    """
+    path = Path(path)
+    if not isinstance(xml, bytes) or not xml:
+        raise ValueError('nonempty verified MusicXML bytes required')
+    suffix = path.suffix.lower()
+    if suffix == '.mxl':
+        data = pack_musicxml(xml)
+        verify_mxl(data, xml)
+    elif suffix in ('.xml', '.musicxml'):
+        data = xml
+    else:
+        raise ValueError('MusicXML or MXL extension required')
+    staged = None
+    try:
+        # Same filesystem as the destination, without following a destination
+        # symlink or opening/truncating an existing score.
+        with tempfile.NamedTemporaryFile(mode='wb', dir=path.parent,
+                                         prefix='.smr-', suffix=suffix,
+                                         delete=False) as stream:
+            staged = Path(stream.name)
+            if stream.write(data) != len(data):
+                raise OSError('incomplete staged score write')
+            stream.flush()
+            os.fsync(stream.fileno())
+        if read_musicxml_payload(staged, max_score_bytes=len(xml)) != xml:
+            raise ValueError('staged score differs from verified XML')
+        if staged.read_bytes() != data:
+            raise ValueError('staged score bytes differ from verified payload')
+        os.replace(staged, path)
+        staged = None
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
