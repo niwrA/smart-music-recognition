@@ -1,6 +1,60 @@
 # Changelog
 
 ## Unreleased
+- Bounded frozen native tuplet numeral association with complete primary beams or paired filled bracket halves; separate ratio alternatives and explicit abstention in ordinary rhythm screens; reviewed mixed-value tuplet export with a checked subdivision unit.
+- Bounded mixed slash/pitched rhythm and accidental accounting, complete pitched beam membership, explicit source-supported tuplet groups, and reviewed one-voice-per-staff hybrid MusicXML/MXL matrix with independent cursor guard.
+- Native rhythmic slash/rest grammar with complete multi-staff accounting, slash-specific articulation/header anchors, typed local text-annotation membership and independent cursor-checked notation-only MusicXML projection.
+- Guard fixed-context native export against missing declared staves, misaligned/reused source bars, reverse staff aliases, and XML/MXL serialization discrepancies via independent exact readback.
+- Reviewed native engraved dynamic ligatures with label-preserving local and spanning annotation candidates; separate rhythmic slash/stem placement evidence and explicit pitched-rhythm abstention.
+- Experimental two-pass native cross-part overlap accounting with exclusive positive source ownership, unchanged regional paint inventory and guarded foreign-member exclusions in rhythm and pitch screens.
+- Bounded source-complete ordinary native polyphony with canonical voice names, exact beam succession and joint staff onset geometry; conditional isolated whole-head stacks and simultaneous-onset accidental context.
+- Experimental native straight note-to-note connections with independently placed endpoint anchors and exclusive annotation roles; no automatic glissando or portamento assertion.
+- Conditional native arc semantics from source-complete ordinary voice timelines and effective pitch, retaining same-pitch slurs, conditional cross-bar accidental carry, competing ties and unresolved downstream chains. Recognize local paired-stroke hairpins and join only contiguous available annotation lanes.
+- Experimental source-local filled arc ribbon recognition, retained competing endpoint placements, conservative same-part spanning claims, and explicit unresolved tie/slur semantics.
+- Joined same-part annotation lanes with independent atomic crossing dispositions; joint multi-staff replay membership, ordinary parallel-staff rhythm screens, and staff-local pitch/accidental inventory validation.
+- Corroborated native continuation key-signature fences, first-bar mark/rest search, and provisional exact-region ordinary single-staff rhythm screening with independent positive source-membership guards.
+- Residual-led native recognition backlog with distinct source and region-incidence counts; scoped head/stem-side articulation candidates and visually placed whole-rest evidence without inferred rhythm.
+- Page-shared exact native replay with independently checked spatial exclusions, automatic physical part/measure scope proposals, source crossing and unscoped ink diagnostics, source-bound positive event claims, geometry-derived slash/text roles, extended chord/dynamic and two-stroke hairpin candidates, and coverage-aware reference comparison.
+- Independent regional PDF paint replay, glyph/paint/rule identity alignment, exact mask and grayscale/alpha residual checks, source-bound event coverage adapter, and bounded hairpin/chord-label annotation candidates; reject unsupported compositing and opaque unclaimed operations.
+- Experimental accent-side and vertical-gap chord evidence, bounded displaced chord vs parallel voice plan generation, exact-feasibility ranking and source-specific role/continuity priors; uncertainty and source-identity guards.
+- Experimental native whole-note stacks, displaced onset alternatives, slashed grace-group candidates, reviewed zero-time grace links and explicit voice constraints, with grace-aware MusicXML/MXL export and reference comparison.
+- Experimental native system/part grouping from text and connector evidence, frozen part alias transfer, corroborated physical measure grids, ordinal alignment, and source head ownership/count/written-pitch disagreement screening.
+- Experimental regional coverage audit, provisional native opening segmentation, ownership-fenced parallel voice adapter, strict MusicXML/MXL export, and explicitly aligned part-aware parity comparison.
+- Normalize explicit repeated-start plus close-path beam polygons; support ordered native key-signature candidates, octave-local accidental carry and scoped ordinary rest events in bounded monophonic search; explicit negative-mark coverage and reviewed whole-measure rest semantics.
+- Experimental native note-event evidence fusion and bounded exact-duration monophonic measure search; preserve chord membership, pitch/mark provenance, unknown rhythmic values and conflicting evidence.
+- Frozen document-local, scale- and direction-scoped adaptive flag-tip and accidental pitch anchors with reviewed relationship provenance and conflict abstention.
+- Experimental native glyph relationships with explicit event-body intervals, flag-to-stem and accidental/dot-to-head candidates, conflict abstention, and reviewed embedded glyph clef context.
+- Experimental native embedded-font glyph extraction and frozen reviewed identity profiles, keeping Unicode hints distinct from semantic labels and optional reviewed or explicit-Identity TrueType outline bounds; calibrated glyph heads can use native staff/stem geometry.
+- Experimental native opening clef candidates with staff-relative reference placement and diatonic pitch annotation, plus full primary and parallel secondary beam evidence. Ignore non-drawing move-only paths in fingerprints.
+- Experimental native vector head placement with staff/ledger lattice candidates, explicit clef and measure scope, stem attachment evidence and conservative partial shared-stem groups.
+- Experimental scoped native PDF engraving-shape profiles with compound paint operations, contour-aware matching, frozen reviewed anchors and explicit abstention.
+- Experimental direct vector staff and paired-barline evidence, keeping source rule IDs and abstaining on overlapping lattices.
+- Experimental native-pixel filled/open head matching with independent line and dark-ink calibration, bounded capture-model alternatives, staff-only rejection, and original generated comparison fixtures.
+- Experimental local geometry tracking with independent five-line seeds, evidence-constrained predictive extension, observed-span trimming, and reversible staff-local rectification. Tests include curved and low-resolution original geometric fixtures, coordinate round trips and negative controls.
+- Ordered flat-signature geometry for close engraved flats; rest/hollow-first continuation anchors and independently scoped grand-staff continuation. Context propagation across unread systems remains conservative.
+- Independent outward-stem quarter/half-note accompaniment alongside a cross-staff beam voice: separate source evidence, exact rhythmic cursors and bounded onset grouping.
+- Cross-staff mixed eighth/sixteenth chains with independently supported primary and secondary full links on either side, consistent beam paths and exact per-stem duration.
+- Polyphonic MusicXML comparison with explicit alignment/voice mapping, exact event and note memberships, and independent real-score validation protocol.
+- Inward cross-staff stem evidence and continuous primary-beam groups; exact single-voice rhythmic decoding preserves staff-relative pitch. Retain the cross-staff reading separately on connected paired measure intervals.
+- Displaced-second filled chords: conventional and opposite-side head attachment, alternating consecutive steps, context-gated weak-head recovery and independent beam membership.
+- Direction-specific shared-head stem graph nodes: one or both voices can participate in separate beam chains with independent rhythmic durations and preserved shared physical evidence.
+- Physically separate shared-stem chord geometry from duration; beamed chord nodes and simultaneous independent chord stacks, plus isolated shared heads with two opposing independently verified unflagged stems.
+- Independent same-staff beam chains with mixed primary/secondary links, relational voice constraints, all-evidence onset-prefix pruning, and explicit explanation of weak hollow-like candidates contained inside a validated beam.
+- Two-voice rest recovery at staff-relative displaced positions, exclusive rest-duration hypotheses, and provisional contiguous secondary-voice coverage with exact entry anchors and explicit unnotated boundary spans.
+- Experimental image-derived two-voice hypotheses: limited onset split/merge search, soft stem-direction priors, independent stem/ring evidence and residual-ink guards; recovery retained alongside unresolved staff measures.
+- Chord-aware bounded multi-voice rhythmic decoder; independent voice timelines, exact onset columns, explicit unresolved paths and isolated-chord measure recovery. Original 494-event semantic benchmark.
+- Scoped continuation header candidates with meter provenance and conservative signature checks; shared-stem quarter chord hypotheses and unresolved-measure evidence retention.
+- Explicit-4/4 staff reader, barline candidate intervals, connected grand-staff boundary corroboration, original 352-event stress benchmark and chord/overlapping-voice negative controls.
+- Preserve independently supported stemmed hollow heads in wide regions and beyond beam groups with residual ink; combine separate ring and stem evidence without relaxing decoder acceptance.
+- Three parametric sharp families with independent stroke geometry, optional reviewed-fit consensus and bounded later-region refinement; dictionary 1.6.
+- Mixed primary/secondary beam links and hooks, per-head durations, bounded arc and triplet hypotheses, overlapping mark neighborhoods with ownership guards, ordered key-signature/4/4 header candidates and explicit pitch mapping. Add an aligned MusicXML event comparator; dictionary 1.5.
+- Bidirectional stem/flag hypotheses, uniform full-beam groups (one/two), isolated-note articulation, augmentation dot and accidental marks. Provisional search ordering experience and dictionary 1.4; source evidence and unresolved competitors retained.
+- Sequential isolated-event measure reader: rhythm-feasible search ordering, joined visual evidence, unknown-region/envelope guards and rational-duration backtracking. All detector families still run; no complete score decoding claimed.
+- Parametric short-rest hypotheses (quarter, eighth, sixteenth), shared hook geometry, profile observations and exclusive decoder alternatives; symbol dictionary 1.3. Document future staff-relative scan distortion handling.
+- Bounded high/low ledger-note recovery and unresolved alternative staff assignments in shared gaps. Conventional half/whole block-rest evidence and opt-in whole-measure interpretation; symbol dictionary 1.2.
+- Experimental bounded predictive monophonic decoding and simple visual measure evidence.
+- Score-local independent filled-head consensus and adaptive searches; versioned musical symbol dictionary and scoped recognition profiles.
+- Generic hollow notehead hypotheses, filled-to-hollow family geometry transfer, and reviewed hollow exemplar refinement. Synthetic tests at multiple staff sizes. These remain library experiments, not complete transcription.
 - Automatic staff-opening search (manifest schema version 3): clef hypotheses, stacked 4/4 hypothesis, local filled-head hypotheses and unresolved prefix ink. Seven synthetic tests for header recognition, scaling, indentation and failure cases.
 - Geometric system grouping and document section candidates with boundary evidence and explicit ambiguity; manifest schema version 2. Seven new synthetic layout tests.
 - Initial research prototype: five-line staff detection, staff crops, barline and filled-head candidates with source coordinates, raster/PDF CLI, and synthetic geometric tests.
