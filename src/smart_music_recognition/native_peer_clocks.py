@@ -16,13 +16,15 @@ from .native_owned_overlap import (OwnedOverlapRead, propose_owned_overlaps,
 from .native_rhythm_screen import (RHYTHMIC_GLYPHS, _prepare_scope, _screen_native_rhythm,
                                    _screen_native_parallel_staffs)
 from .native_score import StaffOwnership
-from .native_timing_consensus import (ScopedTiming, ScopedPartTiming, TimingReview,
-                                      _clocks, _part_clocks, review_staff_timing)
+from .native_timing_consensus import (ScopedTiming, ScopedPartTiming, ScopedSlashTiming, TimingReview,
+                                      _clocks, _part_clocks, _slash_clocks, _review_staff_timing)
 from .native_tuplet_screen import (TupletStaffScreen, TupletTiming, _decode,
                                   _prepare_tuplet_scope, _screen_native_tuplet_measure)
 from .native_tuplets import BracketPlacement
 from .native_arcs import read_native_arcs
-from .native_peer_auxiliary import derive_peer_auxiliary_roles, auxiliary_scope_claims
+from .native_peer_auxiliary import derive_peer_auxiliary_roles, auxiliary_scope_claims, derive_peer_slash_reads
+from .native_slash_rhythm import _screen_slash_rhythm, slash_flag_geometry
+from .native_rhythmic_slashes import SLASH_HEADS
 from .native_peer_text import propose_peer_text_spans, confirmed_text_members
 from .native_spanning_annotations import (classify_annotation_crossings, spanning_scope_claims,
     propose_annotation_spans, exclusive_annotation_spans)
@@ -35,7 +37,7 @@ from .vector_evidence import VectorStaff
 class PeerAttempt:
     scope_id: str
     status: str
-    clock: ScopedTiming | ScopedPartTiming | None = None
+    clock: ScopedTiming | ScopedPartTiming | ScopedSlashTiming | None = None
     unexplained_operations: tuple[str, ...] = ()
     source_operations: tuple[str, ...] = ()
 
@@ -338,7 +340,9 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     attached articulations and engraved dynamics, not playback effects.
     Optional earlier-page reviewed text lanes re-derive literal lyric roles
     from the independent page geometry and exact atomic replay. No result
-    of a previous consensus can be supplied as a peer clock.
+    of a previous consensus can be supplied as a peer clock. With independent
+    attachment sources, complete ordinary slash/rest peers may vote without
+    assigning a pitch to the slash.
     """
     scopes, results, matches, placements = map(tuple, (scopes, results, matches, placements))
     cap = F(capacity)
@@ -487,6 +491,8 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     if screen.status != 'ambiguous':
         return PageTimingReview('conditional-target-' + screen.status,None,(),target,unknown)
     attempts = []
+    slash_reads=derive_peer_slash_reads(scopes,event_read,matches,placements,attachment_sources,rule_members=aliases) if (
+        attachment_sources is not None and any(m.preferred in SLASH_HEADS for m in matches)) else ()
     for peer in sorted(columns[_column(s)], key=lambda q:q.part_id):
         if peer.id == s.id: continue
         sid = peer.id; r = rs[sid]
@@ -495,6 +501,43 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         if not complete(r):
             abstain('unresolved-visual', {op.id for op in r.inventory}-set(r.accounted)); continue
         basis = f'{reference} / independent local replay / {r.document} / {sid} / {r.audit.reference}'
+        members={m for op in r.inventory for m in op.members}
+        slash_marks=[g for g in matches if f'glyph:{g.operation_id}' in members and
+                     (g.preferred in SLASH_HEADS or any(a[0] in SLASH_HEADS for a in g.alternatives))]
+        if slash_marks and attachment_sources is not None:
+            # First support only independent, ordinary slash/rest parts. Mixed
+            # pitched/slash parts, slash tuplets and foreign overlap abstain.
+            if placed[sid] or foreign[sid] or any(not op.members or op.kind not in ('text','path') for op in r.inventory):
+                abstain('unresolved-slash-scope');continue
+            confirmed=auxiliary[sid]|span_roles[sid]
+            if (auxiliary[sid]&span_roles[sid] or confirmed&structural[sid]
+                    or not confirmed<=members or any(set(op.members)&confirmed and not set(op.members)<=confirmed for op in r.inventory)):
+                abstain('unresolved-slash-auxiliary');continue
+            # Unresolved ordinary glyph/beam roles cannot be waived. Slash
+            # flags themselves are resolved afresh by the slash grammar.
+            if ({f'paint:{i}' for i in event_read.unresolved_beams}&members
+                    or {f'glyph:{i}' for i in event_read.unresolved_heads}&members):
+                abstain('unresolved-slash-competing-role');continue
+            flag_marks=[g for g in matches if f'glyph:{g.operation_id}' in members and
+                        (g.preferred in FLAGS or any(a[0] in FLAGS for a in g.alternatives))]
+            if any(slash_flag_geometry(g,st.rule,st.direction,spacing) for g in flag_marks
+                   for h in attachment_sources.heads for p in h.positions for st in p.stems):
+                abstain('unresolved-slash-competing-flag');continue
+            try:
+                out=_screen_slash_rhythm(peer,r,crossings,slash_reads,matches,attachment_sources.rules,
+                    spacing=spacing,capacity=cap,rule_members={q:canonical(q) for q in (
+                        *peer.structural_rules,*(r0.source for r0 in attachment_sources.rules))},
+                    filled_slash_ids=tuple(g.operation_id for g in slash_marks if g.preferred=='notehead.slash'),
+                    open_slash_ids=tuple(g.operation_id for g in slash_marks if g.preferred=='notehead.slash.open'),
+                    rest_read=rest_read,reference=basis,_confirmed_auxiliary=confirmed)
+                if out.status!='unique-ordinary-slash-candidate':
+                    abstain(out.status);continue
+                clock=ScopedSlashTiming(peer,r.document,out,basis,tuple((e.stem,canonical(e.stem)) for e in out.events if e.stem))
+                _slash_clocks(clock,match_by,cap,spacing)
+            except ValueError:
+                abstain('unresolved-slash-clock-source');continue
+            attempts.append(PeerAttempt(sid,'independent-clock-candidate',clock,source_operations=tuple(sorted(r.accounted))))
+            continue
         kw = dict(capacity=cap, reference=basis, owned_overlaps=screen_overlaps,_confirmed_text=text_roles[sid])
         if placed[sid]:
             out = _screen_native_tuplet_measure(peer,r,crossings,event_read,rest_read,matches,placed[sid],spacing=spacing,**kw)
@@ -524,5 +567,5 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
             abstain('unresolved-clock-source'); continue
         attempts.append(PeerAttempt(sid,'independent-clock-candidate',clock,source_operations=tuple(sorted(r.accounted))))
     clocks = tuple(a.clock for a in attempts if a.clock is not None)
-    review = review_staff_timing(target,clocks,matches,capacity=cap,spacing=spacing)
+    review = _review_staff_timing(target,clocks,matches,capacity=cap,spacing=spacing)
     return PageTimingReview(review.status,review,tuple(attempts),target,unknown)

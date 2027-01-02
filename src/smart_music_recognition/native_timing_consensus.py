@@ -10,6 +10,7 @@ from .glyph_evidence import GlyphMatch
 from .native_measure_scopes import MeasureScope
 from .native_tuplet_screen import TupletStaffScreen
 from .native_export import TYPES
+from .native_slash_rhythm import SlashRhythmScreen
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,79 @@ class ScopedPartTiming:
     document: str
     screens: tuple[TupletStaffScreen, ...]
     basis: str
+
+
+@dataclass(frozen=True)
+class ScopedSlashTiming:
+    """Independent written slash/rest cursor; no invented NativeEvent or pitch."""
+    scope: MeasureScope
+    document: str
+    screen: SlashRhythmScreen
+    basis: str
+    stem_members: tuple[tuple[str,str], ...]
+
+
+def _slash_clocks(row,matches,capacity,spacing):
+    from .native_slash_rhythm import SLASH,OPEN_SLASH,FLAGS,RESTS
+    s=row.scope; screen=row.screen
+    if (not isinstance(s,MeasureScope) or not isinstance(screen,SlashRhythmScreen)
+            or screen.status!='unique-ordinary-slash-candidate' or not row.basis.strip()
+            or not screen.events or not s.staffs or len(set(s.staffs))!=len(s.staffs)):
+        raise ValueError('independently complete slash cursor required')
+    stems=dict(row.stem_members)
+    if len(stems)!=len(row.stem_members):raise ValueError('duplicate slash stem identity')
+    glyphs=set();paints=set();used_stems=set();attacks={};points=[]
+    for staff in s.staffs:
+        cursor=F(0);prev=None;events=[e for e in screen.events if e.staff==staff]
+        if not events:raise ValueError('complete physical slash staff required')
+        for e in events:
+            if ((e.document,e.page,e.scope_id)!=(row.document,s.page,s.id)
+                    or e.native is not None or e.onset!=cursor or e.duration<=0
+                    or (e.head is None)==(e.rest is None)):
+                raise ValueError('invalid slash/rest cursor')
+            def mark(i,labels):
+                m=matches.get(i)
+                if (type(i) is not int or i in glyphs or m is None or m.status!='preferred'
+                        or m.preferred not in labels or any(a[0]!=m.preferred for a in m.alternatives)
+                        or m.page!=s.page or m.occurrence.key.document!=row.document or m.box is None
+                        or not (s.region[0]<=m.box[0]<m.box[2]<=s.region[2]
+                                and s.region[1]<=m.box[1]<m.box[3]<=s.region[3])):
+                    raise ValueError('exact exclusive slash source required')
+                glyphs.add(i);return m
+            if e.head is not None:
+                m=mark(e.head,(OPEN_SLASH if e.slash_open else SLASH,))
+                atom=stems.get(e.stem)
+                if (not atom or not atom.startswith('paint:') or atom in paints or e.stem in used_stems
+                        or e.direction not in ('up','down') or e.whole_measure_rest
+                        or e.slash_open and e.flag is not None):
+                    raise ValueError('exclusive slash stem required')
+                paints.add(atom);used_stems.add(e.stem)
+                duration=F(2) if e.slash_open else FLAGS[mark(e.flag,FLAGS).preferred] if e.flag is not None else F(1)
+                # Compare the same physical left edge as ordinary head clocks.
+                x=m.box[0];attacks[e.head]=(x,cursor);points.append((staff,x,cursor))
+            else:
+                m=mark(e.rest,RESTS.keys()|{'rest.whole'})
+                if e.stem is not None or e.flag is not None or e.direction is not None or e.slash_open:
+                    raise ValueError('rest cannot own slash stems')
+                if m.preferred=='rest.whole':
+                    if not e.whole_measure_rest or len(events)!=1:raise ValueError('sole whole measure rest required')
+                    duration=capacity
+                else:
+                    if e.whole_measure_rest:raise ValueError('unexpected full measure rest')
+                    duration=RESTS[m.preferred]
+                x=m.box[0]
+            if e.duration!=duration or prev is not None and x<=prev:
+                raise ValueError('slash timing contradicts written evidence or order')
+            cursor+=e.duration;prev=x
+        if cursor!=capacity:raise ValueError('incomplete independent slash measure')
+    if set(stems)!=used_stems or not attacks or any(e.staff not in s.staffs for e in screen.events):
+        raise ValueError('missing or foreign slash ownership')
+    for j,(a,x,t) in enumerate(points):
+        for b,y,u in points[j+1:]:
+            if a!=b and ((t==u and abs(x-y)>1.2*spacing) or (t!=u and abs(x-y)<=.35*spacing)
+                         or (t<u and x-y>.35*spacing) or (t>u and y-x>.35*spacing)):
+                raise ValueError('incompatible independent slash staff geometry')
+    return (attacks,),glyphs,paints,used_stems
 
 
 @dataclass(frozen=True)
@@ -147,7 +221,7 @@ def _part_clocks(row, matches, capacity, spacing):
     return (clock,),glyphs,paints,stems
 
 
-def review_staff_timing(target,peers,matches,*,capacity,spacing,tolerance_spaces=.35,min_parts=2,min_agreements=2,max_candidates=512):
+def _review_staff_timing(target,peers,matches,*,capacity,spacing,tolerance_spaces=.35,min_parts=2,min_agreements=2,max_candidates=512):
     """Propose one timing only if every rival has positive peer contradictions.
 
     Peer clocks must be independently reviewed (caller-owned basis). No pitch
@@ -157,7 +231,7 @@ def review_staff_timing(target,peers,matches,*,capacity,spacing,tolerance_spaces
     decide a candidate. All candidate audits remain available to the caller.
     """
     peers=tuple(peers);matches=tuple(matches);cap=F(capacity)
-    if (not isinstance(target,ScopedTiming) or any(not isinstance(p,(ScopedTiming,ScopedPartTiming)) for p in peers)
+    if (not isinstance(target,ScopedTiming) or any(not isinstance(p,(ScopedTiming,ScopedPartTiming,ScopedSlashTiming)) for p in peers)
             or any(not isinstance(g,GlyphMatch) for g in matches) or len({g.operation_id for g in matches})!=len(matches)
             or cap<=0 or not isfinite(spacing) or spacing<=0 or not 0<tolerance_spaces<=.5
             or type(min_parts) is not int or min_parts<2 or type(min_agreements) is not int or min_agreements<2
@@ -172,7 +246,9 @@ def review_staff_timing(target,peers,matches,*,capacity,spacing,tolerance_spaces
         raise ValueError('distinct parts in one physical bar required')
     staves=set();glyphs=set();paints=set();stems=set();clocks=[]
     for i,r in enumerate(rows):
-        if isinstance(r,ScopedPartTiming):
+        if isinstance(r,ScopedSlashTiming):
+            cs,gs,ps,ss=_slash_clocks(r,by,cap,spacing)
+        elif isinstance(r,ScopedPartTiming):
             cs,gs,ps,ss=_part_clocks(r,by,cap,spacing)
         else:
             if i and len(r.scope.staffs)!=1:
@@ -201,3 +277,12 @@ def review_staff_timing(target,peers,matches,*,capacity,spacing,tolerance_spaces
     preferred=viable[0] if len(viable)==1 and len(evidence)>=min_agreements else None
     status='conditional-peer-preference' if preferred is not None else 'all-contradicted' if not viable else 'unresolved'
     return TimingReview(status,preferred,audits,tuple(unknown))
+
+
+def review_staff_timing(target,peers,matches,*,capacity,spacing,tolerance_spaces=.35,min_parts=2,min_agreements=2,max_candidates=512):
+    """Public reviewed pitched-clock diagnostic; slash clocks require page replay."""
+    peers=tuple(peers)
+    if any(not isinstance(p,(ScopedTiming,ScopedPartTiming)) for p in peers):
+        raise ValueError('slash clocks must be re-derived from the independent page')
+    return _review_staff_timing(target,peers,matches,capacity=capacity,spacing=spacing,
+        tolerance_spaces=tolerance_spaces,min_parts=min_parts,min_agreements=min_agreements,max_candidates=max_candidates)

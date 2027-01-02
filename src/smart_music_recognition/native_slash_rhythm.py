@@ -39,9 +39,20 @@ class SlashRhythmScreen:
     reference: str
 
 
-def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
+def slash_flag_geometry(mark,stem,direction,spacing):
+    """Positive flag tip geometry, also used to veto competing ordinary stems."""
+    if mark.box is None or direction not in ('up','down'):return False
+    l,t,r,b=mark.box;ox,oy=mark.occurrence.origin
+    x=(stem.x0+stem.x1)/2;y=stem.y0 if direction=='up' else stem.y1
+    inward=b-y if direction=='up' else y-t
+    return (l-.25*spacing<=x<=r+.25*spacing and t-.25*spacing<=y<=b+.25*spacing
+            and abs(ox-x)<=.22*spacing and abs(oy-y)<=.30*spacing and inward>=.6*spacing)
+
+
+def _screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
                         spacing, capacity, rule_members, filled_slash_ids,
-                        nonrhythmic_members=(), annotation_labels=(), rest_read=None, pitched_read=None, open_slash_ids=(), reference):
+                        nonrhythmic_members=(), annotation_labels=(), rest_read=None, pitched_read=None, open_slash_ids=(), reference,
+                        _confirmed_auxiliary=()):
     """Test an ordinary, undotted slash/rest measure, one voice per staff.
 
     ``reads`` are native rhythmic slash placements. ``rule_members`` are
@@ -81,6 +92,9 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
             or any(m.page != scope.page or m.occurrence.key.document != replay.document for m in matches)):
         raise ValueError('distinct same-document source evidence required')
     excluded = set(nonrhythmic_members)
+    confirmed = set(_confirmed_auxiliary)
+    if not confirmed <= members:
+        return no('unresolved-auxiliary-membership')
     # Ordinary text annotations are independently recognized by the
     # fenced text parser, not by the musical glyph profile. Keep the
     # original typed evidence instead of fabricating a GlyphMatch.
@@ -107,12 +121,15 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
         if key.startswith('glyph:'):
             m = glyphs.get(key)
             if m is None and key in annotations:continue
+            if key in confirmed and m is not None and m.status=='unresolved' and m.preferred is None and not m.alternatives:
+                continue
             if m is None or m.status != 'preferred' or not m.preferred:
                 return no('unknown-glyph')
             if any(rhythmic(a[0]) for a in m.alternatives if a[0] != m.preferred):
                 return no('competing-rhythmic-identity')
-            if rhythmic(m.preferred) and key in excluded:
+            if rhythmic(m.preferred) and key in excluded | confirmed:
                 return no('rhythmic-source-excluded')
+    excluded.update(confirmed)
     local = [r for r in reads if f'glyph:{r.mark.operation_id}' in members]
     heads = {k for k,m in glyphs.items() if k in members and m.preferred in SLASH_HEADS}
     if not local or len(local) != len(heads) or {f'glyph:{r.mark.operation_id}' for r in local} != heads:
@@ -204,14 +221,8 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
     for key,m in flags.items():
         if m.box is None:
             return no('unresolved-flag')
-        l,t,r,b = m.box; ox,oy = m.occurrence.origin
-        eligible = []
-        for p,head,stem in placed:
-            x=(stem.x0+stem.x1)/2; y=stem.y0 if p.direction=='up' else stem.y1
-            inward=b-y if p.direction=='up' else y-t
-            if (l-.25*spacing <= x <= r+.25*spacing and t-.25*spacing <= y <= b+.25*spacing
-                    and abs(ox-x)<=.22*spacing and abs(oy-y)<=.30*spacing and inward>=.6*spacing):
-                eligible.append(head.operation_id)
+        eligible = [head.operation_id for p,head,stem in placed
+                    if slash_flag_geometry(m,stem,p.direction,spacing)]
         if len(eligible)!=1 or eligible[0] in assigned or eligible[0] in set(open_slash_ids):
             return no('unresolved-flag')
         assigned[eligible[0]]=m; claims.add(key)
@@ -300,3 +311,14 @@ def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
             if (t==u and abs(x-y)>1.2*spacing) or (t<u and x-y>.35*spacing) or (t>u and y-x>.35*spacing):
                 return no('unresolved-parallel-onset-geometry')
     return SlashRhythmScreen('unique-mixed-slash-candidate' if pitched else 'unique-ordinary-slash-candidate',tuple(events),reference)
+
+
+def screen_slash_rhythm(scope, replay, crossings, reads, matches, rules, *,
+                        spacing, capacity, rule_members, filled_slash_ids,
+                        nonrhythmic_members=(), annotation_labels=(), rest_read=None, pitched_read=None,
+                        open_slash_ids=(), reference):
+    """Public notation screen; no caller-supplied confirmed auxiliary override."""
+    return _screen_slash_rhythm(scope,replay,crossings,reads,matches,rules,
+        spacing=spacing,capacity=capacity,rule_members=rule_members,filled_slash_ids=filled_slash_ids,
+        nonrhythmic_members=nonrhythmic_members,annotation_labels=annotation_labels,rest_read=rest_read,
+        pitched_read=pitched_read,open_slash_ids=open_slash_ids,reference=reference)

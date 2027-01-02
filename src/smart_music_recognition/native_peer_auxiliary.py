@@ -13,7 +13,7 @@ from .native_annotations import embedded_dynamic_candidates
 from .native_articulations import articulation_anchors, associate_articulations
 from .native_measure_scopes import MeasureScope
 from .native_tuplets import BracketPlacement
-from .native_rhythmic_slashes import SLASH_HEADS
+from .native_rhythmic_slashes import SLASH_HEADS, read_native_slashes, slash_articulation_anchors
 from .vector_evidence import Rule, VectorStaff
 from .vector_notes import HEADS, PlacedHead, _ledger_evidence
 
@@ -127,6 +127,33 @@ def _validated_event_heads(event_read, sources, head_by, rule_by, owners, head_e
     return valid
 
 
+def derive_peer_slash_reads(scopes,event_read,matches,placements,sources,*,rule_members):
+    """Re-derive slash geometry, withholding all competing ordinary roles."""
+    scopes,matches,placements=map(tuple,(scopes,matches,placements))
+    _source_context(scopes,matches,sources)
+    page=scopes[0].page; doc=matches[0].occurrence.key.document
+    if event_read.page!=page or any(p.document!=doc or p.scope_id not in {s.id for s in scopes} for p in placements):
+        raise ValueError('same-page event and bracket evidence required')
+    canonical=lambda m:rule_members.get(m,m)
+    occupied={canonical(r.source) for st in sources.staves for r in st.lines}
+    occupied.update(canonical(m) for s in scopes for m in s.structural_rules)
+    occupied.update(canonical(r.rule.source) for h in sources.heads for p in h.positions for r in p.stems)
+    occupied.update(canonical(r.source) for h in sources.heads for p in h.positions for r in p.ledgers)
+    occupied.update(canonical(e.stem) for e in event_read.events if e.stem)
+    occupied.update(f'paint:{i}' for e in event_read.events for i in e.rhythm.primary_beams+e.rhythm.secondary_beams)
+    occupied.update(f'paint:{i}' for i in event_read.unresolved_beams)
+    occupied.update(f'paint:{i}' for p in placements for i in p.halves)
+    forbidden=tuple(r.source for r in sources.rules if canonical(r.source) in occupied)
+    reads=read_native_slashes(matches,sources.rules,scopes,sources.staves,page=page,document=doc,occupied_stems=forbidden)
+    from dataclasses import replace
+    by_atom=defaultdict(set)
+    for r in reads:
+        for p in r.candidates:by_atom[canonical(p.stem)].add(r.mark.operation_id)
+    return tuple(replace(r,conflict='competing-source-role') if
+                 not _exact_glyph(r.mark) or any(len(by_atom[canonical(p.stem)])>1 or
+                     not canonical(p.stem).startswith('paint:') for p in r.candidates)
+                 else r for r in reads)
+
 def derive_peer_auxiliary_roles(scopes,event_read,rest_read,matches,placements,sources,*,rule_members):
     """Propose positively identified ledger, articulation and dynamic paint.
 
@@ -209,7 +236,10 @@ def derive_peer_auxiliary_roles(scopes,event_read,rest_read,matches,placements,s
 
     # Recognize articulations using all native event geometries (including
     # neighboring parts), never merely a nearest event in the current crop.
-    anchors=articulation_anchors(event_read.events,sources.heads,(),page=page)
+    slash_reads=derive_peer_slash_reads(scopes,event_read,matches,placements,sources,rule_members=rule_members) if any(m.preferred in SLASH_HEADS for m in matches) else ()
+    slash_valid={r.mark.operation_id:r.preferred for r in slash_reads if r.preferred is not None}
+    anchors=(*articulation_anchors(event_read.events,sources.heads,(),page=page),
+             *slash_articulation_anchors(slash_reads,sources.rules,page=page,document=doc))
     attached_ids={i for a in anchors for i in a.head_ids if i in valid}
     uncertain=[h for h in sources.heads if h.match.operation_id not in attached_ids]
     def nearby_unresolved(g):
@@ -222,17 +252,17 @@ def derive_peer_auxiliary_roles(scopes,event_read,rest_read,matches,placements,s
             if h.match.box and near(h.match.box):return True
             if any(near((st.rule.x0,st.rule.y0,st.rule.x1,st.rule.y1))
                    for p in h.positions for st in p.stems):return True
-        return any((m.preferred in SLASH_HEADS or any(a[0] in SLASH_HEADS for a in m.alternatives)
+        return any(m.operation_id not in slash_valid and (m.preferred in SLASH_HEADS or any(a[0] in SLASH_HEADS for a in m.alternatives)
                     or (m.status!='preferred' and any(a[0] in HEADS for a in m.alternatives)))
                    and (m.box or m.occurrence.outline_box) is not None
                    and near(m.box or m.occurrence.outline_box) for m in matches)
     for read in associate_articulations(matches,anchors,sources.staves,page=page):
         a=read.preferred; g=read.mark
         if (a is None or g.operation_id in blocked_glyph or not _exact_glyph(g)
-                or not all(i in valid for i in a.head_ids) or nearby_unresolved(g)):continue
+                or not all(i in valid or i in slash_valid for i in a.head_ids) or nearby_unresolved(g)):continue
         s=owners.get((a.staff,a.measure))
         if (s is None or not _inside(g.box,s.region)
-                or any(valid[i][3]!=s for i in a.head_ids)):continue
+                or any((valid[i][3]!=s if i in valid else slash_valid[i].scope_id!=s.id) for i in a.head_ids)):continue
         out.append(AuxiliaryRole(doc,page,s.id,f'glyph:{g.operation_id}',a.symbol,
                                  tuple(sorted(a.head_ids)),g.box))
     # Engraved dynamic symbols have no rhythmic relationship. Require a
