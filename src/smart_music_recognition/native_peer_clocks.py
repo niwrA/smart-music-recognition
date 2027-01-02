@@ -11,6 +11,8 @@ from math import isfinite
 from .glyph_relations import FLAGS, ACCIDENTALS, DOT
 from .native_measure_scopes import MeasureScope, audit_source_crossings, _scope_replays
 from .native_pdf_inventory import RegionReplay
+from .native_owned_overlap import (OwnedOverlapRead, propose_owned_overlaps,
+                                   confirm_owned_overlaps, foreign_overlap_members)
 from .native_rhythm_screen import (RHYTHMIC_GLYPHS, _prepare_scope, screen_native_rhythm,
                                    screen_native_parallel_staffs)
 from .native_score import StaffOwnership
@@ -19,6 +21,11 @@ from .native_timing_consensus import (ScopedTiming, ScopedPartTiming, TimingRevi
 from .native_tuplet_screen import (TupletStaffScreen, TupletTiming, _decode,
                                   _prepare_tuplet_scope, screen_native_tuplet_measure)
 from .native_tuplets import BracketPlacement
+from .native_arcs import read_native_arcs
+from .native_spanning_annotations import classify_annotation_crossings, spanning_scope_claims
+from .vector_shapes import PaintedPath
+from .vector_notes import PlacedHead, HEADS
+from .vector_evidence import VectorStaff
 
 
 @dataclass(frozen=True)
@@ -37,6 +44,67 @@ class PageTimingReview:
     peers: tuple[PeerAttempt, ...]
     target: ScopedTiming | None = None
     target_unexplained_operations: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PeerArcSources:
+    """Independent native page geometry, never transcribed notes or timing."""
+    paths: tuple[PaintedPath, ...]
+    heads: tuple[PlacedHead, ...]
+    staves: tuple[VectorStaff, ...]
+
+
+def propose_peer_arc_spans(scopes, event_read, matches, sources, *, rule_members, placements=()):
+    """Recognize positive same-staff arcs for written-clock paint accounting.
+
+    Both endpoints must belong to uniquely placed native head events. A curve
+    can be an unresolved tie/slur without changing written onset or duration;
+    neither interpretation is asserted. Unassigned/competing paint remains
+    unresolved, even if it is visually curve-shaped.
+    """
+    scopes, matches = tuple(scopes), tuple(matches)
+    if (not scopes or not isinstance(sources, PeerArcSources)
+            or len({m.operation_id for m in matches}) != len(matches)
+            or not matches or any(m.page != scopes[0].page for m in matches)
+            or len({m.occurrence.key.document for m in matches}) != 1
+            or event_read.page != scopes[0].page):
+        raise ValueError('same-page independent arc inputs required')
+    match_by = {m.operation_id:m for m in matches}
+    if ({h.match.operation_id for h in sources.heads} != {m.operation_id for m in matches
+                if m.status=='preferred' and m.preferred in HEADS and m.box is not None}
+            or any(match_by.get(h.match.operation_id) != h.match for h in sources.heads)):
+        raise ValueError('complete arc head placement matrix must match current source')
+    doc = matches[0].occurrence.key.document
+    # Positive membership must agree with the event inventory, but not with
+    # any timing path. A rhythmic source can never double as an arc.
+    events = {}
+    reserved = {rule_members.get(m,m) for s in scopes for m in s.structural_rules}
+    reserved.update(f'paint:{i}' for i in event_read.unresolved_beams)
+    for p in placements:
+        if not isinstance(p,BracketPlacement) or p.document!=doc or p.scope_id not in {s.id for s in scopes}:
+            raise ValueError('exact same-page bracket sources required')
+        reserved.update(f'paint:{i}' for i in p.halves)
+    # Even competing staff placements may identify a source as a stem or
+    # ledger. Do not waive that paint through a nonrhythmic arc hypothesis.
+    reserved.update(rule_members.get(stem.rule.source,stem.rule.source)
+                    for h in sources.heads for pos in h.positions for stem in pos.stems)
+    reserved.update(rule_members.get(ledger.source,ledger.source)
+                    for h in sources.heads for pos in h.positions for ledger in pos.ledgers)
+    for e in event_read.events:
+        for h in e.heads:
+            events.setdefault(h.id, []).append((e.staff,e.measure,h.step))
+        if e.stem: reserved.add(rule_members.get(e.stem,e.stem))
+        reserved.update(f'paint:{i}' for i in e.rhythm.primary_beams + e.rhythm.secondary_beams)
+    heads = {h.match.operation_id:h.position for h in sources.heads}
+    unresolved = set(event_read.unresolved_heads)
+    def endpoint(i):
+        p = heads.get(i)
+        return p is not None and i not in unresolved and events.get(i) == [(p.staff,p.measure,p.step)]
+    reads = read_native_arcs(sources.paths,sources.heads,scopes,sources.staves,
+                            document=doc,page=scopes[0].page)
+    return tuple(link.span for r in reads if (link:=r.preferred) is not None
+                 and not reserved.intersection(link.span.members)
+                 and endpoint(link.left_head) and endpoint(link.right_head))
 
 
 def _column(s):
@@ -89,16 +157,105 @@ def _roles(scope, events, placements, matches, canonical):
     return {f'glyph:{i}' for i in glyphs} | stems | beams | brackets
 
 
+def _atomic_crossings(scopes, results, aliases):
+    """Audit the complete physical page; only shared structural paths are exempt."""
+    # Derive structural exceptions only from actual path membership in every
+    # fence where the same operation occurs. An unexplained glyph never becomes
+    # a shared structural operation just because a caller listed its ID.
+    canonical = lambda m: aliases.get(m, m)
+    member_owner = {}; occurrences = {}; atoms = {}
+    structural = {s.id: {canonical(m) for m in s.structural_rules if canonical(m).startswith('paint:')}
+                  for s in scopes}
+    for sid, r in results:
+        if len(set(r.accounted)) != len(r.accounted) or not set(r.accounted) <= {op.id for op in r.inventory}:
+            raise ValueError('invalid independent source accounting')
+        for op in r.inventory:
+            if (len(set(op.members)) != len(op.members)
+                    or (op.kind == 'path' and any(not m.startswith('paint:') for m in op.members))
+                    or (op.kind == 'text' and any(not m.startswith('glyph:') for m in op.members))):
+                raise ValueError('invalid or duplicate atomic member')
+            for m in op.members:
+                if member_owner.setdefault(m, op.id) != op.id: raise ValueError('aliased atomic source')
+            occurrences.setdefault(op.id, []).append(sid); atoms[op.id] = op
+    shared = {i for i, ids in occurrences.items() if atoms[i].kind == 'path' and atoms[i].members
+              and all(m.startswith('paint:') for m in atoms[i].members)
+              and all(set(atoms[i].members) <= structural[sid] for sid in ids)}
+    crossings = audit_source_crossings(scopes, results, structural_operation_ids=shared)
+    return crossings, structural
+
+
+def _overlap_proposals(scopes, results, crossings, structural, event_read, rest_read,
+                       match_by, placed, aliases):
+    """Independent positive event sources; never use paint-region inclusion as ownership.
+
+    If a local role inventory is inconsistent, no operation crossing that
+    scope is eligible. Keep known unresolved event members out of proposals.
+    An exact re-render remains necessary before a proposal is usable.
+    """
+    canonical = lambda m: aliases.get(m, m)
+    claims = {}
+    invalid = set()
+    for s in scopes:
+        events = tuple(e for e in (*event_read.events, *rest_read.events)
+                       if (e.page, e.measure) == (s.page, s.measure) and e.staff in s.staffs)
+        try:
+            roles = _roles(s, events, placed[s.id], match_by, canonical)
+            if roles & structural[s.id]:
+                raise ValueError('event aliases structure')
+        except ValueError:
+            invalid.add(s.id)
+            roles = set()
+        claims[s.id] = roles
+    unresolved = ({f'glyph:{i}' for i in event_read.unresolved_heads + event_read.unresolved_relations}
+                  | {f'paint:{i}' for i in event_read.unresolved_beams})
+    proposals = propose_owned_overlaps(scopes, results, crossings, claims,
+                                      rule_members=aliases, allow_adjacent_measure=True)
+    return tuple(p for p in proposals if not (set(p.crossing.scope_ids) & invalid
+                                             or set(p.operation.members) & unresolved))
+
+
+def propose_peer_timing_overlaps(scopes, results, event_read, rest_read, matches, placements, *, rule_members):
+    """First-pass, positive event-owned overlaps for a second exact replay.
+
+    Return the original crossing audit and proposed foreign visual claims.
+    Use extend_overlap_requests and confirm_owned_overlaps before passing
+    the resulting read to review_timing_from_page. No clock is derived here.
+    """
+    scopes, results, matches, placements = map(tuple, (scopes, results, matches, placements))
+    by, rs = _scope_replays(scopes, results)
+    aliases = dict(rule_members)
+    if (not by or set(by) != set(rs) or any(not isinstance(r, RegionReplay) for r in rs.values())
+            or event_read.page != scopes[0].page or rest_read.page != scopes[0].page
+            or len({m.operation_id for m in matches}) != len(matches)
+            or any(m.page != scopes[0].page or m.occurrence.key.document != results[0][1].document for m in matches)
+            or any(not isinstance(p, BracketPlacement) or p.scope_id not in by
+                   or p.document != results[0][1].document for p in placements)
+            or any(not isinstance(k, str) or not isinstance(v, str) or not v.startswith('paint:')
+                   for k,v in aliases.items())):
+        raise ValueError('complete independent page evidence required')
+    crossings, structural = _atomic_crossings(scopes, results, aliases)
+    match_by = {m.operation_id:m for m in matches}
+    placed = {s.id:tuple(p for p in placements if p.scope_id == s.id) for s in scopes}
+    return crossings, _overlap_proposals(scopes, results, crossings, structural,
+                                        event_read, rest_read, match_by, placed, aliases)
+
+
 def review_timing_from_page(target_scope, scopes, results, ownership, event_read, rest_read,
-                            matches, placements, *, capacity, spacing, rule_members, reference):
+                            matches, placements, *, capacity, spacing, rule_members, reference,
+                            owned_overlaps=None, arc_sources=None):
     """Use a complete requested page scope matrix, not selected peer replays.
 
     ``scopes`` must be the full independently laid-out page, ``results`` its
     regional paint inventories (which may be incomplete semantically), and
     ``rule_members`` the independent PDF rule-to-paint alias map. Instrument
-    ownership and measure capacity must already be established. Single-staff or complete parallel-staff peer parts are supported; all
-    staves must have independent exact cursors, and count as one part.
-    Unknown auxiliary ink, crossing operations and ambiguous clocks abstain.
+    ownership and measure capacity must already be established. Single-staff
+    or complete parallel-staff peer parts are supported; all staves must
+    have independent exact cursors, and count as one part.
+    Unknown auxiliary ink, unconfirmed crossing operations and ambiguous clocks abstain.
+    A confirmed two-pass event ownership read excludes foreign paint only
+    from receiving regions; original independent inventories are retained.
+    Optional native arc geometry permits positive same-part curve accounting
+    without deciding tie/slur semantics or played durations.
     No result of a previous consensus can be supplied as a peer clock.
     """
     scopes, results, matches, placements = map(tuple, (scopes, results, matches, placements))
@@ -139,33 +296,44 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
             raise ValueError('incomplete or overlapping physical bar column')
     if {s.system for s in scopes} != {system for system,_ in bound}:
         raise ValueError('missing owned page system')
-    # Derive structural exceptions only from actual path membership in every
-    # fence where the same operation occurs. An unexplained glyph never becomes
-    # a shared structural operation just because a caller listed its ID.
-    member_owner = {}; occurrences = {}; atoms = {}
-    structural = {s.id: {canonical(m) for m in s.structural_rules if canonical(m).startswith('paint:')}
-                  for s in scopes}
-    for sid, r in results:
-        if len(set(r.accounted)) != len(r.accounted) or not set(r.accounted) <= {op.id for op in r.inventory}:
-            raise ValueError('invalid independent source accounting')
-        for op in r.inventory:
-            if (len(set(op.members)) != len(op.members)
-                    or (op.kind == 'path' and any(not m.startswith('paint:') for m in op.members))
-                    or (op.kind == 'text' and any(not m.startswith('glyph:') for m in op.members))):
-                raise ValueError('invalid or duplicate atomic member')
-            for m in op.members:
-                if member_owner.setdefault(m, op.id) != op.id: raise ValueError('aliased atomic source')
-            occurrences.setdefault(op.id, []).append(sid); atoms[op.id] = op
-    shared = {i for i, ids in occurrences.items() if atoms[i].kind == 'path' and atoms[i].members
-              and all(m.startswith('paint:') for m in atoms[i].members)
-              and all(set(atoms[i].members) <= structural[sid] for sid in ids)}
-    crossings = audit_source_crossings(scopes, results, structural_operation_ids=shared)
-    blocked = {sid for c in crossings for sid in c.scope_ids}
+    crossings, structural = _atomic_crossings(scopes, results, aliases)
     match_by = {m.operation_id:m for m in matches}
     placed = {s.id:tuple(p for p in placements if p.scope_id == s.id) for s in scopes}
+    # Re-derive exclusive positive roles from the current page; a supplied
+    # confirmation is not permission to hide arbitrary or stale paint.
+    if owned_overlaps is not None:
+        if not isinstance(owned_overlaps, OwnedOverlapRead) or owned_overlaps.annotations:
+            raise ValueError('only independently confirmed event overlaps supported')
+        supported = _overlap_proposals(scopes, results, crossings, structural,
+                                       event_read, rest_read, match_by, placed, aliases)
+        if (len(set(owned_overlaps.explained)) != len(owned_overlaps.explained)
+                or any(p not in supported for p in owned_overlaps.explained)):
+            raise ValueError('overlap proof lacks an exclusive current event owner')
+        confirmed = confirm_owned_overlaps(scopes, results, crossings, owned_overlaps.explained)
+        if confirmed != owned_overlaps:
+            raise ValueError('overlap proof differs from current complete page replay')
+        crossings = confirmed.unresolved
+    # Arc claims are independently re-derived from native geometry; neither
+    # a free-form claim list nor a tie/slur interpretation can waive ink.
+    arc_roles = {s.id:set() for s in scopes}
+    if arc_sources is not None:
+        spans = propose_peer_arc_spans(scopes,event_read,matches,arc_sources,rule_members=aliases,
+                                       placements=placements)
+        arc_read = classify_annotation_crossings(scopes,results,crossings,spans,rule_members=aliases)
+        crossings = arc_read.unresolved
+        for s in scopes:
+            arc_roles[s.id] = set(spanning_scope_claims(s,spans,document=rs[s.id].document)) & {
+                m for op in rs[s.id].inventory if op.id in rs[s.id].accounted for m in op.members}
+    # The owned-overlap screen also consults .unresolved: preserve its
+    # confirmed event proofs while removing only independently explained arcs
+    # from that blocker list for this timing review.
+    screen_overlaps = (OwnedOverlapRead(owned_overlaps.explained, crossings)
+                       if owned_overlaps is not None else None)
+    blocked = {sid for c in crossings for sid in c.scope_ids}
+    foreign = {s.id:foreign_overlap_members(s, rs[s.id], owned_overlaps) for s in scopes}
     def local_roles(s, events):
         roles = _roles(s, events, placed[s.id], match_by, canonical)
-        if roles & structural[s.id]: raise ValueError('event aliases structural source')
+        if roles & (structural[s.id] | foreign[s.id]): raise ValueError('event aliases structural or foreign source')
         if not roles <= {m for op in rs[s.id].inventory for m in op.members}:
             raise ValueError('positive event absent from independent inventory')
         return roles
@@ -179,10 +347,10 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     if complete(r):
         if ps:
             status,events = _prepare_tuplet_scope(s,r,crossings,event_read,rest_read,matches,ps,
-                capacity=cap,reference=basis,owned_overlaps=None)
+                capacity=cap,reference=basis,owned_overlaps=screen_overlaps)
         else:
             status,events = _prepare_scope(s,r,crossings,event_read,rest_read,matches,
-                capacity=cap,reference=basis)
+                capacity=cap,reference=basis,owned_overlaps=screen_overlaps)
         if status != 'prepared': return PageTimingReview(status,None,())
     else:
         # Do not use missing marks as negative evidence on incomplete targets.
@@ -197,8 +365,8 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         return PageTimingReview('unresolved-target-source',None,())
     unknown = tuple(sorted(op.id for op in r.inventory if op.id not in r.accounted
                     or not op.members or op.kind not in ('path','text')
-                    or not set(op.members) <= roles | structural[s.id]))
-    members = {m for op in r.inventory for m in op.members}
+                    or not set(op.members) <= roles | structural[s.id] | foreign[s.id] | arc_roles[s.id]))
+    members = {m for op in r.inventory for m in op.members} - foreign[s.id]
     # An already recognized but unassigned rhythmic source is a stronger
     # contradiction than an opaque residual and cannot be ignored.
     rhythmic = RHYTHMIC_GLYPHS | {'tuplet.number', 'notehead.slash', 'notehead.slash.open'}
@@ -225,7 +393,7 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         if not complete(r):
             abstain('unresolved-visual', {op.id for op in r.inventory}-set(r.accounted)); continue
         basis = f'{reference} / independent local replay / {r.document} / {sid} / {r.audit.reference}'
-        kw = dict(capacity=cap, reference=basis)
+        kw = dict(capacity=cap, reference=basis, owned_overlaps=screen_overlaps)
         if placed[sid]:
             out = screen_native_tuplet_measure(peer,r,crossings,event_read,rest_read,matches,placed[sid],spacing=spacing,**kw)
             if not out.unique: abstain(out.status); continue
@@ -242,7 +410,7 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         try:
             roles = local_roles(peer,tuple(e for screen in screens for e in screen.events))
             peer_unknown = [op.id for op in r.inventory if not op.members or op.kind not in ('path','text')
-                            or not set(op.members) <= roles | structural[sid]]
+                            or not set(op.members) <= roles | structural[sid] | foreign[sid] | arc_roles[sid]]
             if peer_unknown: abstain('unresolved-source-role',peer_unknown); continue
             if len(screens)==1:
                 clock = ScopedTiming(peer,r.document,screens[0],basis)
