@@ -118,7 +118,7 @@ def _decode(staff,events,placements,cap,reference,max_nodes,max_paths):
     return result('unique' if len(found)==1 else 'ambiguous' if found else 'no-complete-candidate',found)
 
 
-def _prepare_tuplet_scope(scope,replay,crossings,event_read,rest_read,matches,placements,*,capacity,reference,owned_overlaps):
+def _prepare_tuplet_scope(scope,replay,crossings,event_read,rest_read,matches,placements,*,capacity,reference,owned_overlaps,_confirmed_text=()):
     """Independent source/paint accounting shared by bounded tuplet searches."""
     if any(not isinstance(p,BracketPlacement) for p in placements):return 'unresolved-tuplet-placement',()
     glyphs=[p.numeral for p in placements];paints=[i for p in placements for i in p.halves]
@@ -130,7 +130,7 @@ def _prepare_tuplet_scope(scope,replay,crossings,event_read,rest_read,matches,pl
                    for p in placements)):
         return 'unresolved-tuplet-placement',()
     status,events=_prepare_scope(scope,replay,crossings,event_read,rest_read,matches,capacity=capacity,
-                           reference=reference,owned_overlaps=owned_overlaps,tuplet_numerals=glyphs)
+                           reference=reference,owned_overlaps=owned_overlaps,tuplet_numerals=glyphs,_confirmed_text=_confirmed_text)
     if status!='prepared':return status,()
     foreign=foreign_overlap_members(scope,replay,owned_overlaps)
     members={m for op in replay.inventory for m in op.members if m not in foreign}
@@ -140,8 +140,8 @@ def _prepare_tuplet_scope(scope,replay,crossings,event_read,rest_read,matches,pl
     return 'prepared',events
 
 
-def screen_native_tuplet_measure(scope,replay,crossings,event_read,rest_read,matches,placements,*,
-                                  capacity,spacing,reference,owned_overlaps=None,max_nodes=100000,max_paths=128):
+def _screen_native_tuplet_measure(scope,replay,crossings,event_read,rest_read,matches,placements,*,
+                                  capacity,spacing,reference,owned_overlaps=None,max_nodes=100000,max_paths=128,_confirmed_text=()):
     """Provisional one-voice-per-staff screen with paired-bracket placements.
 
     Caller supplies exclusive, source-derived placements, not reference notes.
@@ -156,7 +156,7 @@ def screen_native_tuplet_measure(scope,replay,crossings,event_read,rest_read,mat
         raise ValueError('positive scope, bounded search and bracket evidence required')
     def unresolved(status,rows=()):return TupletMeasureScreen(status,tuple(rows),reference,scope.id,replay.document)
     status,events=_prepare_tuplet_scope(scope,replay,crossings,event_read,rest_read,matches,placements,
-                                         capacity=cap,reference=reference,owned_overlaps=owned_overlaps)
+                                         capacity=cap,reference=reference,owned_overlaps=owned_overlaps,_confirmed_text=_confirmed_text)
     if status!='prepared':return unresolved(status)
     rows=tuple(_decode(i,[e for e in events if e.staff==i],[p for p in placements if p.staff==i],
                        cap,reference,max_nodes,max_paths) for i in scope.staffs)
@@ -172,3 +172,11 @@ def screen_native_tuplet_measure(scope,replay,crossings,event_read,rest_read,mat
             if a!=b and ((t==u and abs(x-y)>1.2*spacing) or (t<u and x-y>.35*spacing) or (t>u and y-x>.35*spacing)):
                 return unresolved('unresolved-parallel-onset-geometry',rows)
     return TupletMeasureScreen('unique-tuplet-candidate',rows,reference,scope.id,replay.document)
+
+
+def screen_native_tuplet_measure(scope,replay,crossings,event_read,rest_read,matches,placements,*,
+                                  capacity,spacing,reference,owned_overlaps=None,max_nodes=100000,max_paths=128):
+    """Public bracket screen: no caller-supplied unknown-text exclusions."""
+    return _screen_native_tuplet_measure(scope,replay,crossings,event_read,rest_read,matches,placements,
+                              capacity=capacity,spacing=spacing,reference=reference,owned_overlaps=owned_overlaps,
+                              max_nodes=max_nodes,max_paths=max_paths)

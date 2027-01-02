@@ -26,6 +26,13 @@ class AnnotationSpan:
 
 
 @dataclass(frozen=True)
+class TextAnnotationSpan(AnnotationSpan):
+    """Literal source text plus source-owned lyric anchor groups, if any."""
+    literal: str
+    anchor_heads: tuple[tuple[int,...], ...] = ()
+
+
+@dataclass(frozen=True)
 class SpanCrossingRead:
     explained: tuple
     unresolved: tuple

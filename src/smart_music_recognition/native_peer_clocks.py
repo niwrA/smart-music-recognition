@@ -13,16 +13,17 @@ from .native_measure_scopes import MeasureScope, audit_source_crossings, _scope_
 from .native_pdf_inventory import RegionReplay
 from .native_owned_overlap import (OwnedOverlapRead, propose_owned_overlaps,
                                    confirm_owned_overlaps, foreign_overlap_members)
-from .native_rhythm_screen import (RHYTHMIC_GLYPHS, _prepare_scope, screen_native_rhythm,
-                                   screen_native_parallel_staffs)
+from .native_rhythm_screen import (RHYTHMIC_GLYPHS, _prepare_scope, _screen_native_rhythm,
+                                   _screen_native_parallel_staffs)
 from .native_score import StaffOwnership
 from .native_timing_consensus import (ScopedTiming, ScopedPartTiming, TimingReview,
                                       _clocks, _part_clocks, review_staff_timing)
 from .native_tuplet_screen import (TupletStaffScreen, TupletTiming, _decode,
-                                  _prepare_tuplet_scope, screen_native_tuplet_measure)
+                                  _prepare_tuplet_scope, _screen_native_tuplet_measure)
 from .native_tuplets import BracketPlacement
 from .native_arcs import read_native_arcs
 from .native_peer_auxiliary import derive_peer_auxiliary_roles, auxiliary_scope_claims
+from .native_peer_text import propose_peer_text_spans, confirmed_text_members
 from .native_spanning_annotations import (classify_annotation_crossings, spanning_scope_claims,
     propose_annotation_spans, exclusive_annotation_spans)
 from .vector_shapes import PaintedPath
@@ -319,7 +320,7 @@ def _attachment_claims(scopes, document, event_read, rest_read, matches, placeme
 
 def review_timing_from_page(target_scope, scopes, results, ownership, event_read, rest_read,
                             matches, placements, *, capacity, spacing, rule_members, reference,
-                            owned_overlaps=None, arc_sources=None, attachment_sources=None):
+                            owned_overlaps=None, arc_sources=None, attachment_sources=None, text_sources=None):
     """Use a complete requested page scope matrix, not selected peer replays.
 
     ``scopes`` must be the full independently laid-out page, ``results`` its
@@ -335,7 +336,9 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     without deciding tie/slur semantics or played durations. Optional native
     attachment sources positively identify conventional ledger lines,
     attached articulations and engraved dynamics, not playback effects.
-    No result of a previous consensus can be supplied as a peer clock.
+    Optional earlier-page reviewed text lanes re-derive literal lyric roles
+    from the independent page geometry and exact atomic replay. No result
+    of a previous consensus can be supplied as a peer clock.
     """
     scopes, results, matches, placements = map(tuple, (scopes, results, matches, placements))
     cap = F(capacity)
@@ -397,14 +400,29 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     # Span claims are independently re-derived from native geometry; neither
     # a free-form claim list nor an expression/tie interpretation can waive ink.
     span_roles = {s.id:set() for s in scopes}
+    text_roles = {s.id:set() for s in scopes}
+    spans = ()
     if arc_sources is not None:
         spans = propose_peer_notation_spans(scopes,event_read,matches,arc_sources,rule_members=aliases,
                                        placements=placements)
+    if text_sources is not None:
+        text_spans = propose_peer_text_spans(scopes,event_read,rest_read,matches,placements,
+                                            attachment_sources,text_sources)
+        text_roles = confirmed_text_members(text_spans,results)
+        # An unsupported text source may not waive any crossing. Require
+        # complete atomic replay of the entire independently derived token.
+        text_spans = tuple(c for c in text_spans if set(c.members)<=
+                           set().union(*(text_roles[sid] for sid in c.scope_ids)))
+        spans = exclusive_annotation_spans((*spans,*text_spans))
+    if spans:
         span_read = classify_annotation_crossings(scopes,results,crossings,spans,rule_members=aliases)
         crossings = span_read.unresolved
         for s in scopes:
             span_roles[s.id] = set(spanning_scope_claims(s,spans,document=rs[s.id].document)) & {
                 m for op in rs[s.id].inventory if op.id in rs[s.id].accounted for m in op.members}
+            text_roles[s.id] &= span_roles[s.id]
+    else:
+        text_roles = {s.id:set() for s in scopes}
     # The owned-overlap screen also consults .unresolved: preserve its
     # confirmed event proofs while removing only independently explained spans
     # from that blocker list for this timing review.
@@ -431,10 +449,10 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
     if complete(r):
         if ps:
             status,events = _prepare_tuplet_scope(s,r,crossings,event_read,rest_read,matches,ps,
-                capacity=cap,reference=basis,owned_overlaps=screen_overlaps)
+                capacity=cap,reference=basis,owned_overlaps=screen_overlaps,_confirmed_text=text_roles[s.id])
         else:
             status,events = _prepare_scope(s,r,crossings,event_read,rest_read,matches,
-                capacity=cap,reference=basis,owned_overlaps=screen_overlaps)
+                capacity=cap,reference=basis,owned_overlaps=screen_overlaps,_confirmed_text=text_roles[s.id])
         if status != 'prepared': return PageTimingReview(status,None,())
     else:
         # Do not use missing marks as negative evidence on incomplete targets.
@@ -477,18 +495,18 @@ def review_timing_from_page(target_scope, scopes, results, ownership, event_read
         if not complete(r):
             abstain('unresolved-visual', {op.id for op in r.inventory}-set(r.accounted)); continue
         basis = f'{reference} / independent local replay / {r.document} / {sid} / {r.audit.reference}'
-        kw = dict(capacity=cap, reference=basis, owned_overlaps=screen_overlaps)
+        kw = dict(capacity=cap, reference=basis, owned_overlaps=screen_overlaps,_confirmed_text=text_roles[sid])
         if placed[sid]:
-            out = screen_native_tuplet_measure(peer,r,crossings,event_read,rest_read,matches,placed[sid],spacing=spacing,**kw)
+            out = _screen_native_tuplet_measure(peer,r,crossings,event_read,rest_read,matches,placed[sid],spacing=spacing,**kw)
             if not out.unique: abstain(out.status); continue
             screens = out.staffs
         elif len(peer.staffs)>1:
-            out = screen_native_parallel_staffs(peer,r,crossings,event_read,rest_read,matches,spacing=spacing,**kw)
+            out = _screen_native_parallel_staffs(peer,r,crossings,event_read,rest_read,matches,spacing=spacing,**kw)
             if not out.unique: abstain(out.status); continue
             screens = tuple(TupletStaffScreen(i,q.events,(TupletTiming(q.durations,q.durations,()),),'unique')
                             for i,q in out.staffs)
         else:
-            out = screen_native_rhythm(peer,r,crossings,event_read,rest_read,matches,**kw)
+            out = _screen_native_rhythm(peer,r,crossings,event_read,rest_read,matches,**kw)
             if not out.unique: abstain(out.status); continue
             screens = (TupletStaffScreen(peer.staffs[0],out.events,(TupletTiming(out.durations,out.durations,()),),'unique'),)
         try:

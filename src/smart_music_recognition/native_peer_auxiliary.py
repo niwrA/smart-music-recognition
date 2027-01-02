@@ -98,6 +98,35 @@ def _source_context(scopes, matches, sources):
     return head_by,rule_by,owners
 
 
+def _validated_event_heads(event_read, sources, head_by, rule_by, owners, head_events=None):
+    """Positive event-head membership and independent staff-lattice geometry."""
+    if head_events is None:
+        head_events=defaultdict(list)
+        for e in event_read.events:
+            for h in e.heads:head_events[h.id].append((e,h))
+    unresolved=set(event_read.unresolved_heads)
+    # Event identity alone is not geometric proof. Validate the claimed head
+    # position against the independently measured staff lattice.
+    valid={}
+    for i,h in head_by.items():
+        p=h.position; links=head_events.get(i,())
+        if p is None or len(links)!=1 or i in unresolved or not _exact_glyph(h.match):continue
+        e,nh=links[0]; sf=sources.staves[p.staff]; scope=owners.get((p.staff,p.measure))
+        l,t,r,b=h.match.box; x,y=(l+r)/2,(t+b)/2
+        if (scope is None or (p.staff,p.measure,p.step)!=(e.staff,e.measure,nh.step)
+                or not _inside(h.match.box,scope.region) or not sf.left<=x<=sf.right
+                or type(p.step) is not int or not -12<=p.step<=20
+                or abs((y-sf.top)/sf.spacing-p.step/2)>.15
+                or not isfinite(p.residual) or abs(p.residual-abs((y-sf.top)/sf.spacing-p.step/2))>1e-6
+                or any(rule_by.get(stem.rule.source)!=stem.rule for stem in p.stems)
+                or (e.stem is not None and (len(p.stems)!=1 or p.stems[0].rule.source!=e.stem
+                                            or p.stems[0].direction!=e.direction))
+                or (e.stem is None and (p.stems or h.match.preferred!='notehead.whole'))):
+            continue
+        valid[i]=(h,p,e,scope)
+    return valid
+
+
 def derive_peer_auxiliary_roles(scopes,event_read,rest_read,matches,placements,sources,*,rule_members):
     """Propose positively identified ledger, articulation and dynamic paint.
 
@@ -140,26 +169,7 @@ def derive_peer_auxiliary_roles(scopes,event_read,rest_read,matches,placements,s
         for h in e.heads:
             head_events[h.id].append((e,h))
             blocked_glyph.add(h.id);blocked_glyph.update(h.accidental_sources)
-    unresolved=set(event_read.unresolved_heads)
-    # Event identity alone is not geometric proof. Validate the claimed head
-    # position against the independently measured staff lattice.
-    valid={}
-    for i,h in head_by.items():
-        p=h.position; links=head_events.get(i,())
-        if p is None or len(links)!=1 or i in unresolved or not _exact_glyph(h.match):continue
-        e,nh=links[0]; sf=sources.staves[p.staff]; scope=owners.get((p.staff,p.measure))
-        l,t,r,b=h.match.box; x,y=(l+r)/2,(t+b)/2
-        if (scope is None or (p.staff,p.measure,p.step)!=(e.staff,e.measure,nh.step)
-                or not _inside(h.match.box,scope.region) or not sf.left<=x<=sf.right
-                or type(p.step) is not int or not -12<=p.step<=20
-                or abs((y-sf.top)/sf.spacing-p.step/2)>.15
-                or not isfinite(p.residual) or abs(p.residual-abs((y-sf.top)/sf.spacing-p.step/2))>1e-6
-                or any(rule_by.get(stem.rule.source)!=stem.rule for stem in p.stems)
-                or (e.stem is not None and (len(p.stems)!=1 or p.stems[0].rule.source!=e.stem
-                                            or p.stems[0].direction!=e.direction))
-                or (e.stem is None and (p.stems or h.match.preferred!='notehead.whole'))):
-            continue
-        valid[i]=(h,p,e,scope)
+    valid=_validated_event_heads(event_read,sources,head_by,rule_by,owners,head_events)
     # Every candidate placement is evidence of a possible competing ledger
     # role, including placements of heads not used by the current events.
     possible=defaultdict(set)

@@ -28,7 +28,7 @@ class RhythmScreen:
     def unique(self):return self.status=='unique-ordinary-candidate'
 
 
-def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference,owned_overlaps=None,tuplet_numerals=()):
+def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference,owned_overlaps=None,tuplet_numerals=(),_confirmed_text=()):
     """Check all independent source memberships before per-staff decoding."""
     cap=Fraction(capacity);matches=tuple(matches)
     if (cap<=0 or not reference.strip() or not _matching_region(scope,replay)
@@ -43,6 +43,18 @@ def _prepare_scope(scope,replay,crossings,event_read,rest_read,matches,*,capacit
         return 'unresolved-visual',()
     foreign=foreign_overlap_members(scope,replay,owned_overlaps)
     ids={int(m.split(':')[1]) for op in replay.inventory for m in op.members if m.startswith('glyph:') and m not in foreign}
+    # The page-level reader supplies only independently re-derived and
+    # atomically replayed ordinary-text roles. Even a supplied exclusion
+    # cannot suppress a preferred or competing semantic glyph identity.
+    text=set(_confirmed_text)
+    by={m.operation_id:m for m in matches}
+    if (any(not isinstance(i,str) or not i.startswith('glyph:') or not i[6:].isdigit()
+            for i in text)
+            or any(int(i[6:]) not in ids or int(i[6:]) not in by
+                   or by[int(i[6:])].status!='unresolved' or by[int(i[6:])].preferred is not None
+                   or by[int(i[6:])].alternatives for i in text)):
+        return 'unresolved-text-source-role',()
+    ids-= {int(i[6:]) for i in text}
     if any(m.operation_id in ids and (m.preferred in SLASH_HEADS or
            any(a[0] in SLASH_HEADS for a in m.alternatives)) for m in matches):
         return 'unsupported-rhythmic-slash',()
@@ -97,11 +109,11 @@ def _screen_staff(events,capacity,reference):
     return RhythmScreen(r.status,events,(),reference)
 
 
-def screen_native_rhythm(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference,owned_overlaps=None):
+def _screen_native_rhythm(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference,owned_overlaps=None,_confirmed_text=()):
     """Try one voice only, with explicit capacity and exact source membership."""
     if len(scope.staffs)!=1:return RhythmScreen('unsupported-multiple-staves',(),(),reference)
     status,events=_prepare_scope(scope,replay,crossings,event_read,rest_read,matches,
-                                 capacity=capacity,reference=reference,owned_overlaps=owned_overlaps)
+                                 capacity=capacity,reference=reference,owned_overlaps=owned_overlaps,_confirmed_text=_confirmed_text)
     if status!='prepared':return RhythmScreen(status,(),(),reference)
     return _screen_staff(events,capacity,reference)
 
@@ -115,7 +127,7 @@ class ParallelStaffScreen:
     def unique(self):return self.status=='unique-parallel-staff-candidate'
 
 
-def screen_native_parallel_staffs(scope,replay,crossings,event_read,rest_read,matches,*,capacity,spacing,reference,owned_overlaps=None):
+def _screen_native_parallel_staffs(scope,replay,crossings,event_read,rest_read,matches,*,capacity,spacing,reference,owned_overlaps=None,_confirmed_text=()):
     """Test one independent ordinary voice per staff in a multi-staff part.
 
     The exact replay is checked jointly. No synthetic sub-replay, source
@@ -127,7 +139,7 @@ def screen_native_parallel_staffs(scope,replay,crossings,event_read,rest_read,ma
     if not isfinite(spacing) or spacing<=0:raise ValueError('positive staff spacing required')
     if len(scope.staffs)<2:return ParallelStaffScreen('unsupported-single-staff',(),reference)
     status,events=_prepare_scope(scope,replay,crossings,event_read,rest_read,matches,
-                                 capacity=capacity,reference=reference,owned_overlaps=owned_overlaps)
+                                 capacity=capacity,reference=reference,owned_overlaps=owned_overlaps,_confirmed_text=_confirmed_text)
     if status!='prepared':return ParallelStaffScreen(status,(),reference)
     rows=tuple((i,_screen_staff((e for e in events if e.staff==i),capacity,reference)) for i in scope.staffs)
     if any(not r.unique for _,r in rows):return ParallelStaffScreen('unresolved-staff-rhythm',rows,reference)
@@ -143,3 +155,15 @@ def screen_native_parallel_staffs(scope,replay,crossings,event_read,rest_read,ma
             if (t==u and abs(x-y)>1.2*spacing) or (t<u and x-y>.35*spacing) or (t>u and y-x>.35*spacing):
                 return ParallelStaffScreen('unresolved-parallel-onset-geometry',rows,reference)
     return ParallelStaffScreen('unique-parallel-staff-candidate',rows,reference)
+
+
+def screen_native_rhythm(scope,replay,crossings,event_read,rest_read,matches,*,capacity,reference,owned_overlaps=None):
+    """Public ordinary screen: no caller-supplied unknown-text exclusions."""
+    return _screen_native_rhythm(scope,replay,crossings,event_read,rest_read,matches,
+                       capacity=capacity,reference=reference,owned_overlaps=owned_overlaps)
+
+
+def screen_native_parallel_staffs(scope,replay,crossings,event_read,rest_read,matches,*,capacity,spacing,reference,owned_overlaps=None):
+    """Public parallel screen: no caller-supplied unknown-text exclusions."""
+    return _screen_native_parallel_staffs(scope,replay,crossings,event_read,rest_read,matches,
+                       capacity=capacity,spacing=spacing,reference=reference,owned_overlaps=owned_overlaps)
